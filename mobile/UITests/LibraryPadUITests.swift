@@ -50,11 +50,11 @@ final class LibraryPadUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
-            XCUIDevice.shared.orientation = orientation
+            waitForOrientation(orientation, app: app)
             let server = app.textFields["serverAddress"]
             XCTAssertTrue(server.waitForExistence(timeout: 10))
             XCTAssertTrue(server.isHittable)
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             screenshot.name = orientation == .portrait ? "iPad Portrait" : "iPad Landscape"
             screenshot.lifetime = .keepAlways
             add(screenshot)
@@ -76,12 +76,32 @@ final class LibraryPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["EPUB"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["PDF"].exists)
         XCTAssertTrue(app.staticTexts["A journey through the stars."].exists)
-        XCUIDevice.shared.orientation = .landscapeLeft
+        let portrait = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        portrait.name = "iPad Library Portrait"
+        portrait.lifetime = .keepAlways
+        add(portrait)
+        waitForOrientation(.landscapeLeft, app: app)
         XCTAssertTrue(app.staticTexts["detailTitle"].isHittable)
-        let image = XCTAttachment(screenshot: app.screenshot())
+        XCTAssertTrue(app.staticTexts["formatSize-EPUB"].isHittable)
+        XCTAssertTrue(app.staticTexts["formatSize-PDF"].isHittable)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iPad Library Details"
         image.lifetime = .keepAlways
         add(image)
+    }
+
+    /// 等待真实窗口几何切换完成，避免仅设置方向就截取旋转中的过渡画面。
+    /// - Parameters:
+    ///   - orientation: 期望的横屏或竖屏方向。
+    ///   - app: 当前测试应用。
+    private func waitForOrientation(_ orientation: UIDeviceOrientation, app: XCUIApplication) {
+        XCUIDevice.shared.orientation = orientation
+        let geometry = NSPredicate { _, _ in
+            let frame = app.windows.firstMatch.frame
+            return orientation.isLandscape ? frame.width > frame.height : frame.height > frame.width
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: geometry, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
     }
 
     /// 分页能显示下一页，无匹配搜索显示明确的空结果。

@@ -148,6 +148,7 @@ private struct BookDetailPane: View {
                                         Spacer()
                                         Text(format.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Size unavailable")
                                             .foregroundStyle(.secondary)
+                                            .accessibilityIdentifier("formatSize-\(format.name)")
                                     }
                                 }
                                 if detail.formats.isEmpty { Text("No files available") }

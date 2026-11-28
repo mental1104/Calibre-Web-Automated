@@ -85,6 +85,10 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/LibraryPadDevice" \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "$RUNNER_TEMP/apple-results/ipad-device-build.log"
+          plutil -extract UIDeviceFamily json \
+            -o "$RUNNER_TEMP/apple-results/device-family.json" \
+            "$RUNNER_TEMP/LibraryPadDevice/Build/Products/Release-iphoneos/LibraryPad.app/Info.plist"
+          jq -e '. == [2]' "$RUNNER_TEMP/apple-results/device-family.json"
           ditto -c -k --keepParent \
             "$RUNNER_TEMP/LibraryPadDevice/Build/Products/Release-iphoneos/LibraryPad.app" \
             "$RUNNER_TEMP/apple-results/LibraryPad-unsigned-device.zip"
