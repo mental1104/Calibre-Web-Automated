@@ -4,6 +4,8 @@ import LibraryConnection
 /// iPad 三栏书库：账号侧栏、可搜索分页列表、书籍详情；窄窗口由系统折叠导航。
 struct LibraryView: View {
     @StateObject private var model: LibraryModel
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var compactColumn: NavigationSplitViewColumn = .content
     let account: LibraryAccount
     let onDisconnect: () -> Void
 
@@ -21,7 +23,7 @@ struct LibraryView: View {
 
     /// 返回原生分栏导航，并按关键词取消、替换旧的第一页查询。
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             List {
                 Label("All books", systemImage: "books.vertical")
                 Section("Account") {
@@ -29,8 +31,10 @@ struct LibraryView: View {
                     Text(account.server.host ?? "").font(.caption).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Library")
+                .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
         } content: {
             bookList
+                .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 400)
                 .navigationTitle("Books")
                 .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title or author")
                 .toolbar {
@@ -40,6 +44,10 @@ struct LibraryView: View {
             BookDetailPane(book: model.selectedBook, model: model)
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: model.selectedBook) { _, book in
+            // 竖屏或窄分屏时先显示书目列表，只有选中书籍才进入详情。
+            compactColumn = book == nil ? .content : .detail
+        }
         .task(id: model.search) {
             do {
                 if !model.search.isEmpty { try await Task.sleep(for: .milliseconds(350)) }

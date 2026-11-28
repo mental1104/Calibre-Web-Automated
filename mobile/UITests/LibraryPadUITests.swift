@@ -68,6 +68,7 @@ final class LibraryPadUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         search.typeText("Ada\n")
+        XCTAssertTrue(app.staticTexts["2 books"].waitForExistence(timeout: 10))
         let book = app.descendants(matching: .any)["book-1"].firstMatch
         XCTAssertTrue(book.waitForExistence(timeout: 10))
         book.tap()

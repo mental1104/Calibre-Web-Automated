@@ -223,7 +223,7 @@ public final class LibraryClient {
         switch response.statusCode {
         case 403: throw LibraryReadError.forbidden
         case 404: throw LibraryReadError.missingBook
-        case 429: throw LoginError.rateLimited
+        case 429: throw LibraryReadError.rateLimited
         case 500...599: throw LoginError.serverFailure
         case 200: break
         default: throw LibraryReadError.invalidResponse

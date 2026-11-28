@@ -159,7 +159,7 @@ final class LibraryClientTests: XCTestCase {
 
     /// 会话过期和权限不足必须区分，避免权限错误导致用户被强制退出。
     func testLibraryReadDistinguishesExpiredAndForbidden() async throws {
-        for (status, expected) in [(401, LibraryReadError.sessionExpired), (403, .forbidden)] {
+        for (status, expected) in [(401, LibraryReadError.sessionExpired), (403, .forbidden), (429, .rateLimited)] {
             StubProtocol.handler = { .init(url: $0.url!, status: status, body: "{}") }
             do {
                 _ = try await client().books(query: "")

@@ -41,7 +41,6 @@ final class LibraryModel: ObservableObject {
             let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
             if query != currentQuery {
                 books = []
-                selectedBook = nil
             }
             currentQuery = query
             details.removeAll()

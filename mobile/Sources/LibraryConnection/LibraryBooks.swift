@@ -35,7 +35,7 @@ public struct LibraryBookDetail {
 
 /// 书库读取的明确失败类型；认证失效需要退出会话，其他错误允许保留页面重试。
 public enum LibraryReadError: LocalizedError, Equatable {
-    case sessionExpired, forbidden, invalidResponse, missingBook
+    case sessionExpired, forbidden, invalidResponse, missingBook, rateLimited
     /// 返回界面可读的错误原因，不携带原始响应正文。
     public var errorDescription: String? {
         switch self {
@@ -43,6 +43,7 @@ public enum LibraryReadError: LocalizedError, Equatable {
         case .forbidden: return "Your account cannot access this resource."
         case .invalidResponse: return "The library returned an unexpected response."
         case .missingBook: return "This book is no longer available. Refresh your library."
+        case .rateLimited: return "The library is rate limiting requests. Please wait before trying again."
         }
     }
 }
