@@ -121,6 +121,73 @@ final class LibraryClientTests: XCTestCase {
         XCTAssertFalse(policy.allows(URL(string: "https://library.example:8443/login")!))
     }
 
+    /// 分页与搜索按现有列表协议发送，作者必须保留服务端字符串而非假设为数组。
+    func testLibraryPagePreservesQueryAndFlattenedMetadata() async throws {
+        StubProtocol.handler = { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            XCTAssertEqual(query.first(where: { $0.name == "search" })?.value, "Ada & 星")
+            XCTAssertEqual(query.first(where: { $0.name == "offset" })?.value, "30")
+            return .init(url: request.url!, body: "{\"total\":31,\"totalNotFiltered\":80,\"rows\":[{\"id\":1,\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"title\":\"Orbit\",\"authors\":\"Ada & Lin\",\"series\":\"Space\",\"series_index\":\"2.0\"}]}")
+        }
+        let page = try await client().books(query: "Ada & 星", offset: 30)
+        XCTAssertEqual(page.total, 31)
+        XCTAssertEqual(page.rows.first?.authors, "Ada & Lin")
+        XCTAssertEqual(page.rows.first?.series, "Space")
+    }
+
+    /// 详情必须使用独立 Basic 认证，且大小来自 Companion 的格式元数据。
+    func testDetailUsesCompanionAuthenticationAndActualSizes() async throws {
+        let connection = try client()
+        installSuccessfulForm(probe: "{\"total\":0,\"totalNotFiltered\":0,\"rows\":[]}")
+        _ = try await connection.signIn(username: "reader", password: "fixture-password")
+        let book = LibraryBook(id: 1, uuid: "11111111-1111-4111-8111-111111111111", title: "Orbit", authors: "Ada", series: "Space", series_index: "1")
+        StubProtocol.handler = { request in
+            XCTAssertEqual(request.url!.path, "/books/ajax/book/\(book.uuid)")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic " + Data("reader:fixture-password".utf8).base64EncodedString())
+            return .init(url: request.url!, body: "{\"application_id\":1,\"uuid\":\"\(book.uuid)\",\"comments\":\"<p>Stars &amp; sky.</p>\",\"formats\":[\"EPUB\",\"PDF\"],\"format_metadata\":{\"EPUB\":{\"size\":2048},\"PDF\":{\"size\":4096}}}")
+        }
+        let detail = try await connection.detail(for: book)
+        XCTAssertEqual(detail.formats.map(\.bytes), [2048, 4096])
+        XCTAssertEqual(detail.description, "Stars & sky.")
+        XCTAssertEqual(detail.book.series, "Space")
+        connection.disconnect()
+        do {
+            _ = try await connection.detail(for: book)
+            XCTFail("Disconnected credentials must not be reused")
+        } catch { XCTAssertEqual(error as? LibraryReadError, .sessionExpired) }
+    }
+
+    /// 会话过期和权限不足必须区分，避免权限错误导致用户被强制退出。
+    func testLibraryReadDistinguishesExpiredAndForbidden() async throws {
+        for (status, expected) in [(401, LibraryReadError.sessionExpired), (403, .forbidden)] {
+            StubProtocol.handler = { .init(url: $0.url!, status: status, body: "{}") }
+            do {
+                _ = try await client().books(query: "")
+                XCTFail("Expected protected request to fail")
+            } catch { XCTAssertEqual(error as? LibraryReadError, expected) }
+        }
+    }
+
+    /// 登录页的 HTML 不得作为书库封面展示。
+    func testCoverRejectsHTMLAndDetectsLoginRedirect() async throws {
+        StubProtocol.handler = { .init(url: $0.url!, body: "<html>Login</html>", type: "text/html") }
+        do {
+            _ = try await client().cover(bookID: 1)
+            XCTFail("Expected HTML image to fail")
+        } catch { XCTAssertEqual(error as? LibraryReadError, .invalidResponse) }
+        StubProtocol.handler = { _ in .init(url: URL(string: "https://library.example/books/login")!, body: "Login", type: "text/html") }
+        do {
+            _ = try await client().books(query: "")
+            XCTFail("Expected login redirect to fail")
+        } catch { XCTAssertEqual(error as? LibraryReadError, .sessionExpired) }
+    }
+
+    /// 简介必须保持可读文本，但不能留下脚本或执行 HTML。
+    func testDescriptionExtractsTextWithoutScripts() {
+        let text = BookDescription.plainText("<style>bad</style><script>alert(1)</script><p>Stars &amp; &#x661F;</p><p>Next</p>")
+        XCTAssertEqual(text, "Stars & 星\nNext")
+    }
+
     /// 安装成功的表单阶段，让单个场景专注于最终探测响应。
     /// - Parameters:
     ///   - probe: 书库探测返回的正文。

@@ -11,7 +11,7 @@ final class LoginModel: ObservableObject {
     @Published private(set) var isSigningIn = false
     @Published private(set) var account: LibraryAccount?
     @Published private(set) var errorMessage: String?
-    private var client: LibraryClient?
+    @Published private(set) var client: LibraryClient?
 
     /// 返回是否具备最基本的提交条件；完整地址校验交给适配层。
     var canSignIn: Bool {
@@ -26,7 +26,14 @@ final class LoginModel: ObservableObject {
         errorMessage = nil
         defer { isSigningIn = false; password = "" }
         do {
-            let connection = try LibraryClient(address: address)
+            let connection: LibraryClient
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-library-fixture") {
+                connection = try LibraryClient(address: address, testProtocol: LibraryUITestProtocol.self)
+            } else { connection = try LibraryClient(address: address) }
+            #else
+            connection = try LibraryClient(address: address)
+            #endif
             let result = try await connection.signIn(username: username, password: password)
             try Task.checkCancellation()
             client = connection
@@ -45,5 +52,11 @@ final class LoginModel: ObservableObject {
         account = nil
         password = ""
         errorMessage = nil
+    }
+
+    /// 清理失效会话并在登录页说明返回原因；不将权限不足误判为过期。
+    func sessionExpired() {
+        disconnect()
+        errorMessage = LibraryReadError.sessionExpired.errorDescription
     }
 }

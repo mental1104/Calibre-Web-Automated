@@ -65,6 +65,8 @@ final class LoginRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Se
 public final class LibraryClient {
     private let server: URL
     private let session: URLSession
+    // Companion 端点独立要求 Basic，Cookie 不能代替。仅在本对象内存中保存，断开时清除。
+    private var companionAuthorization: String?
 
     /// 校验服务地址并创建不落盘的独立 Cookie 会话。
     /// - Parameter address: HTTPS 根地址，可包含反向代理路径前缀。
@@ -72,6 +74,19 @@ public final class LibraryClient {
     public convenience init(address: String) throws {
         try self.init(address: address, configuration: .ephemeral)
     }
+
+    #if DEBUG
+    /// 仅供 Debug 用户故事测试注入 HTTP 协议桩；Release 不包含此入口。
+    /// - Parameters:
+    ///   - address: 与测试响应匹配的 HTTPS 地址。
+    ///   - testProtocol: 拦截请求的 URLProtocol 类型，不接触真实服务器。
+    /// - Throws: 地址校验失败。
+    public convenience init(address: String, testProtocol: URLProtocol.Type) throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [testProtocol]
+        try self.init(address: address, configuration: configuration)
+    }
+    #endif
 
     /// 测试入口，允许注入 URLProtocol；生产入口固定使用 ephemeral 配置。
     /// - Parameters:
@@ -138,11 +153,90 @@ public final class LibraryClient {
               response.mimeType?.lowercased() == "application/json",
               let library = try? JSONDecoder().decode(LibraryProbe.self, from: data),
               library.total >= 0, library.totalNotFiltered >= 0 else { throw LoginError.invalidResponse }
+        companionAuthorization = "Basic " + Data("\(name):\(password)".utf8).base64EncodedString()
         return LibraryAccount(server: server, username: name, bookCount: library.totalNotFiltered)
+    }
+
+    /// 读取当前账号的书库或搜索结果，使用原登录 Cookie，保持代理路径前缀。
+    /// - Parameters:
+    ///   - query: 书名或作者关键词，空字符串表示全部。
+    ///   - offset: 已读取的记录数，必须非负。
+    ///   - limit: 每页条数，范围为 1...100。
+    /// - Returns: 服务端筛选后的分页结果；空书库或无匹配时 rows 为空。
+    /// - Throws: 会话失效、协议、HTTP 或网络错误。
+    public func books(query: String, offset: Int = 0, limit: Int = 30) async throws -> LibraryPage {
+        guard offset >= 0, (1...100).contains(limit) else { throw LibraryReadError.invalidResponse }
+        var url = URLComponents(url: server.appendingPathComponent("ajax/listbooks"), resolvingAgainstBaseURL: false)!
+        url.queryItems = [URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: String(limit))]
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !search.isEmpty { url.queryItems?.append(URLQueryItem(name: "search", value: search)) }
+        let data = try await read(URLRequest(url: url.url!), image: false)
+        guard let page = try? JSONDecoder().decode(LibraryPage.self, from: data),
+              page.total >= 0, page.totalNotFiltered >= 0,
+              page.rows.allSatisfy({ $0.id > 0 && UUID(uuidString: $0.uuid) != nil }) else {
+            throw LibraryReadError.invalidResponse
+        }
+        return page
+    }
+
+    /// 读取书籍的真实格式与大小；使用 Companion 独立认证，并核对返回身份。
+    /// - Parameter book: 当前列表选中的摘要。
+    /// - Returns: 原生展示用详情，简介转为纯文本。
+    /// - Throws: 会话失效、权限、书籍不存在或无效元数据错误。
+    public func detail(for book: LibraryBook) async throws -> LibraryBookDetail {
+        guard UUID(uuidString: book.uuid) != nil else { throw LibraryReadError.invalidResponse }
+        guard let companionAuthorization else { throw LibraryReadError.sessionExpired }
+        var request = URLRequest(url: server.appendingPathComponent("ajax/book").appendingPathComponent(book.uuid))
+        request.setValue(companionAuthorization, forHTTPHeaderField: "Authorization")
+        let data = try await read(request, image: false)
+        guard let detail = try? JSONDecoder().decode(CompanionBook.self, from: data),
+              detail.application_id == book.id, detail.uuid.lowercased() == book.uuid.lowercased(),
+              detail.format_metadata.values.allSatisfy({ ($0.size ?? 0) >= 0 }) else { throw LibraryReadError.invalidResponse }
+        let formats = Set(detail.formats.map { $0.uppercased() }).sorted().map { name in
+            LibraryFormat(name: name, bytes: detail.format_metadata.first(where: { $0.key.uppercased() == name })?.value.size)
+        }
+        return LibraryBookDetail(book: book, description: BookDescription.plainText(detail.comments ?? ""),
+                                 publishers: detail.publishers ?? [], formats: formats)
+    }
+
+    /// 在已认证会话内读取封面；不将 Cookie 交给默认 AsyncImage 会话。
+    /// - Parameter bookID: 服务端正整数书籍标识。
+    /// - Returns: 图片字节，由界面解码；不接受 HTML 登录页作为图片。
+    /// - Throws: 认证、HTTP、格式或网络错误。
+    public func cover(bookID: Int) async throws -> Data {
+        guard bookID > 0 else { throw LibraryReadError.invalidResponse }
+        return try await read(URLRequest(url: server.appendingPathComponent("cover/\(bookID)")), image: true)
+    }
+
+    /// 读取受保护资源并区分会话过期与权限、网络错误。
+    /// - Parameters:
+    ///   - request: 适配层构造的当前 origin 请求。
+    ///   - image: true 接受图片，false 只接受 JSON。
+    /// - Returns: 通过状态码、最终路径及 MIME 校验的正文。
+    /// - Throws: 重定向到登录页或 401 为 sessionExpired；其他问题保留各自语义。
+    private func read(_ request: URLRequest, image: Bool) async throws -> Data {
+        let (data, raw) = try await session.data(for: request)
+        guard let response = raw as? HTTPURLResponse else { throw LibraryReadError.invalidResponse }
+        if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path {
+            throw LibraryReadError.sessionExpired
+        }
+        switch response.statusCode {
+        case 403: throw LibraryReadError.forbidden
+        case 404: throw LibraryReadError.missingBook
+        case 429: throw LoginError.rateLimited
+        case 500...599: throw LoginError.serverFailure
+        case 200: break
+        default: throw LibraryReadError.invalidResponse
+        }
+        let mime = response.mimeType?.lowercased() ?? ""
+        guard response.url?.path == request.url?.path,
+              image ? mime.hasPrefix("image/") : mime == "application/json" else { throw LibraryReadError.invalidResponse }
+        return data
     }
 
     /// 清空本会话 Cookie 并取消请求；只清理当前客户端，不请求服务端 /logout。
     public func disconnect() {
+        companionAuthorization = nil
         session.configuration.httpCookieStorage?.removeCookies(since: .distantPast)
         session.invalidateAndCancel()
     }

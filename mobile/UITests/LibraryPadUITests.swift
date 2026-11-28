@@ -60,4 +60,75 @@ final class LibraryPadUITests: XCTestCase {
             add(screenshot)
         }
     }
+
+    /// 用户故事：登录后按作者找书，打开详情，看到格式、大小和简介；横屏仍可阅读。
+    func testBrowseSearchAndOpenBookFormats() {
+        let app = signInToFixture()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Ada\n")
+        let book = app.descendants(matching: .any)["book-1"].firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        book.tap()
+        XCTAssertTrue(app.staticTexts["detailTitle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["EPUB"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["PDF"].exists)
+        XCTAssertTrue(app.staticTexts["A journey through the stars."].exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.staticTexts["detailTitle"].isHittable)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "iPad Library Details"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    /// 分页能显示下一页，无匹配搜索显示明确的空结果。
+    func testPaginationAndNoMatchingBooks() {
+        let app = signInToFixture()
+        let more = app.buttons["loadMoreBooks"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["book-3"].firstMatch.waitForExistence(timeout: 10))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("missing\n")
+        XCTAssertTrue(app.staticTexts["No matching books"].waitForExistence(timeout: 10))
+    }
+
+    /// 空书库依然可以登录，并显示空库状态。
+    func testEmptyLibraryAfterSignIn() {
+        let app = signInToFixture(empty: true)
+        XCTAssertTrue(app.staticTexts["Your library is empty"].waitForExistence(timeout: 10))
+    }
+
+    /// Cookie 失效后应返回登录表单并解释原因，不能停留在失效的书库页面。
+    func testExpiredSessionReturnsToSignIn() {
+        let app = signInToFixture()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("expire\n")
+        XCTAssertTrue(app.textFields["serverAddress"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["loginError"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["signInButton"].isEnabled)
+    }
+
+    /// 使用 Debug HTTP 桩完成真实 UI 登录动作，不使用生产账号。
+    /// - Parameter empty: 是否模拟空书库。
+    /// - Returns: 已完成登录并进入书库的应用对象。
+    private func signInToFixture(empty: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-library-fixture"] + (empty ? ["--ui-empty-library"] : [])
+        app.launch()
+        let server = app.textFields["serverAddress"]
+        XCTAssertTrue(server.waitForExistence(timeout: 10))
+        server.tap()
+        server.typeText("https://library.example")
+        app.textFields["username"].tap()
+        app.textFields["username"].typeText("reader")
+        app.secureTextFields["password"].tap()
+        app.secureTextFields["password"].typeText("fixture-password\n")
+        XCTAssertTrue(app.descendants(matching: .any)["bookList"].firstMatch.waitForExistence(timeout: 15))
+        return app
+    }
 }

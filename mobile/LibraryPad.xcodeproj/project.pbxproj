@@ -8,6 +8,12 @@
         A00000000000000000000002 /* LoginModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000012; };
         A00000000000000000000003 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013; };
         A00000000000000000000004 /* LibraryConnection in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000061; };
+        C00000000000000000000001 = {isa = PBXBuildFile; fileRef = C00000000000000000000011; };
+        C00000000000000000000002 = {isa = PBXBuildFile; fileRef = C00000000000000000000012; };
+        C00000000000000000000003 = {isa = PBXBuildFile; fileRef = C00000000000000000000013; };
+        C00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryModel.swift; sourceTree = "<group>"; };
+        C00000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+        C00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryUITestProtocol.swift; sourceTree = "<group>"; };
         B00000000000000000000001 /* LibraryPadUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011; };
         B00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPadUITests.swift; sourceTree = "<group>"; };
         B00000000000000000000014 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LibraryPadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -17,7 +23,7 @@
         A00000000000000000000014 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LibraryPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
         A00000000000000000000020 = {isa = PBXGroup; children = (A00000000000000000000021, B00000000000000000000021, A00000000000000000000022); sourceTree = "<group>"; };
         B00000000000000000000021 = {isa = PBXGroup; children = (B00000000000000000000011); path = UITests; sourceTree = "<group>"; };
-        A00000000000000000000021 = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013); path = App; sourceTree = "<group>"; };
+        A00000000000000000000021 = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, C00000000000000000000011, C00000000000000000000012, C00000000000000000000013); path = App; sourceTree = "<group>"; };
         A00000000000000000000022 = {isa = PBXGroup; children = (A00000000000000000000014, B00000000000000000000014); name = Products; sourceTree = "<group>"; };
         A00000000000000000000030 = {
             isa = PBXProject;
@@ -46,7 +52,7 @@
             productReference = A00000000000000000000014;
             productType = "com.apple.product-type.application";
         };
-        A00000000000000000000040 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000040 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, C00000000000000000000001, C00000000000000000000002, C00000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
         B00000000000000000000031 = {
             isa = PBXNativeTarget;
             buildConfigurationList = B00000000000000000000051;
@@ -70,7 +76,7 @@
         A00000000000000000000042 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         A00000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000052, A00000000000000000000053); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000051 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000054, A00000000000000000000055); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-        A00000000000000000000052 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ONLY_ACTIVE_ARCH = YES; }; name = Debug; };
+        A00000000000000000000052 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ONLY_ACTIVE_ARCH = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG"; }; name = Debug; };
         A00000000000000000000053 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; }; name = Release; };
         A00000000000000000000054 = {
             isa = XCBuildConfiguration;
