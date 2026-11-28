@@ -161,8 +161,12 @@ final class LibraryPadUITests: XCTestCase {
         app.textFields["username"].tap()
         app.textFields["username"].typeText("reader")
         app.secureTextFields["password"].tap()
-        app.secureTextFields["password"].typeText("fixture-password\n")
-        XCTAssertTrue(app.descendants(matching: .any)["bookList"].firstMatch.waitForExistence(timeout: 15))
+        app.secureTextFields["password"].typeText("fixture-password")
+        let submit = app.buttons["signInButton"]
+        XCTAssertTrue(submit.isEnabled)
+        submit.tap()
+        // 使用实际 CollectionView 类型，避免冷启动时全树 Any 查询命中尚未刷新的快照。
+        XCTAssertTrue(app.collectionViews["bookList"].waitForExistence(timeout: 30))
         return app
     }
 }
