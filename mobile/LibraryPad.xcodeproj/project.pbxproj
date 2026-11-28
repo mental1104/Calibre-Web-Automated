@@ -70,7 +70,7 @@
         A00000000000000000000042 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         A00000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000052, A00000000000000000000053); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000051 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000054, A00000000000000000000055); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-        A00000000000000000000052 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+        A00000000000000000000052 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ONLY_ACTIVE_ARCH = YES; }; name = Debug; };
         A00000000000000000000053 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; }; name = Release; };
         A00000000000000000000054 = {
             isa = XCBuildConfiguration;
