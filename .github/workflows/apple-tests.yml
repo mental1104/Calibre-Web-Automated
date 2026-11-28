@@ -20,7 +20,8 @@ jobs:
   ipad-tests:
     name: Swift and iPad Simulator
     if: ${{ github.event.pull_request.draft == false }}
-    runs-on: macos-15
+    # 明确使用仍受支持的 Intel runner，避开 macos-15 默认 Arm 池的调度拥塞。
+    runs-on: macos-15-intel
     timeout-minutes: 25
     defaults:
       run:
