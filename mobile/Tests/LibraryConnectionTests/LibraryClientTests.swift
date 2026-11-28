@@ -172,12 +172,36 @@ private final class StubProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
             return
         }
-        let reply = handler(request)
-        let response = HTTPURLResponse(url: reply.url, statusCode: reply.status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": reply.type])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        do {
+            let reply = handler(try requestWithBody())
+            let response = HTTPURLResponse(url: reply.url, statusCode: reply.status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": reply.type])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    /// 将 Apple Foundation 提供的正文流转换为 Data，保持与 Linux 测试相同的断言输入。
+    /// - Returns: 包含完整 httpBody 的请求副本；没有正文时原样返回。
+    /// - Throws: 正文流读取失败时抛出底层错误，测试不得将读取失败当成空表单。
+    private func requestWithBody() throws -> URLRequest {
+        guard request.httpBody == nil, let stream = request.httpBodyStream else { return request }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count < 0 { throw stream.streamError ?? URLError(.cannotDecodeRawData) }
+            if count == 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        var result = request
+        result.httpBody = data
+        return result
     }
 
     /// 本桩同步完成响应，不创建需要取消的后台工作。
