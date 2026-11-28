@@ -83,6 +83,7 @@ struct LibraryView: View {
             if !model.books.isEmpty { Text("\(model.total) books").font(.caption).foregroundStyle(.secondary) }
         }
         .accessibilityIdentifier("bookList")
+        .scrollDismissesKeyboard(.interactively)
         .overlay {
             if model.books.isEmpty && !model.isLoading && model.errorMessage == nil {
                 ContentUnavailableView(model.search.isEmpty ? "Your library is empty" : "No matching books",
@@ -152,7 +153,7 @@ private struct BookDetailPane: View {
                                     }
                                 }
                                 if detail.formats.isEmpty { Text("No files available") }
-                            }.accessibilityIdentifier("bookFormats")
+                            }.accessibilityElement(children: .contain)
                             if !detail.description.isEmpty {
                                 Text("Description").font(.title2.bold())
                                 Text(detail.description).textSelection(.enabled)
@@ -160,6 +161,7 @@ private struct BookDetailPane: View {
                         }
                     }.padding(24).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
                 }.accessibilityIdentifier("bookDetail")
+                    .scrollDismissesKeyboard(.interactively)
             } else { ContentUnavailableView("Select a book", systemImage: "book") }
         }
         .navigationTitle("Book details").navigationBarTitleDisplayMode(.inline)

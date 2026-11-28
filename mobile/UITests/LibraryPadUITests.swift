@@ -82,8 +82,21 @@ final class LibraryPadUITests: XCTestCase {
         add(portrait)
         waitForOrientation(.landscapeLeft, app: app)
         XCTAssertTrue(app.staticTexts["detailTitle"].isHittable)
-        XCTAssertTrue(app.staticTexts["formatSize-EPUB"].isHittable)
-        XCTAssertTrue(app.staticTexts["formatSize-PDF"].isHittable)
+        let epubSize = app.staticTexts["formatSize-EPUB"]
+        let pdfSize = app.staticTexts["formatSize-PDF"]
+        let detail = app.scrollViews["bookDetail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        // 横屏可用高度较小，按用户操作滚动到格式区，而不是要求整份详情同时出现在屏幕内。
+        for _ in 0..<3 {
+            if epubSize.exists && pdfSize.exists && epubSize.isHittable && pdfSize.isHittable { break }
+            detail.swipeUp()
+        }
+        XCTAssertTrue(epubSize.waitForExistence(timeout: 5))
+        XCTAssertTrue(pdfSize.waitForExistence(timeout: 5))
+        XCTAssertTrue(epubSize.isHittable)
+        XCTAssertTrue(pdfSize.isHittable)
+        XCTAssertEqual(epubSize.label, "2 KB")
+        XCTAssertEqual(pdfSize.label, "4 KB")
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iPad Library Details"
         image.lifetime = .keepAlways
