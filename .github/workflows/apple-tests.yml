@@ -1,0 +1,83 @@
+name: Apple Tests
+
+# 当前 Swift 工程位于 mobile/；同时监听后续可能新增的 ios/ 入口。
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened, synchronize]
+    paths:
+      - 'mobile/**'
+      - 'ios/**'
+      - '.github/workflows/apple-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ipad-tests:
+    name: Swift and iPad Simulator
+    if: ${{ github.event.pull_request.draft == false }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Record Apple toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apple-results"
+          xcodebuild -version | tee "$RUNNER_TEMP/apple-results/xcode-version.log"
+          swift --version | tee "$RUNNER_TEMP/apple-results/swift-version.log"
+
+      - name: Test login protocol on Apple Foundation
+        run: |
+          set -euo pipefail
+          swift test --package-path mobile 2>&1 | tee "$RUNNER_TEMP/apple-results/swift-tests.log"
+
+      - name: Select available iPad simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          # 动态选择当前 Xcode 提供的 iPad，避免绑定已从 runner 移除的型号或系统版本。
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/apple-results/simulators.json"
+          simulator_id=$(jq -r '[.devices[][] | select(.isAvailable == true and (.name | startswith("iPad")))] | first | .udid // empty' "$RUNNER_TEMP/apple-results/simulators.json")
+          if [[ -z "$simulator_id" ]]; then
+            echo 'No available iPad simulator.' >&2
+            exit 1
+          fi
+          echo "id=$simulator_id" >> "$GITHUB_OUTPUT"
+          xcrun simctl bootstatus "$simulator_id" -b
+
+      - name: Build app and test iPad UI
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
+        run: |
+          set -euo pipefail
+          # test 会真正编译 SwiftUI 应用并启动 UI 测试，不以语法解析代替 Apple SDK 验证。
+          xcodebuild test \
+            -project mobile/LibraryPad.xcodeproj \
+            -scheme LibraryPad \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/LibraryPadDerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/apple-results/LibraryPad.xcresult" \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/apple-results/ipad-tests.log"
+
+      - name: Upload Apple test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apple-test-results
+          path: ${{ runner.temp }}/apple-results
+          if-no-files-found: warn
+          retention-days: 14
