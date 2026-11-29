@@ -1,6 +1,6 @@
 # Calibre-Web Automated _(formerly Calibre-Web Automator)_
 
-![Calibre-Web Automated](README_images/CWA-banner.png "Calibre-Web Automated")
+<img src="cps/static/img/cwa-logo-round.svg" alt="Calibre-Web Automated" width="160">
 
 ## Making Calibre-Web your _dream_, all-in-one self-hosted digital library solution.
 
