@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version:  Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2023-11-01 06:12+0100\n"
 "Last-Translator: Branislav Hanáček <brango@brango.sk>\n"
 "Language-Team: \n"
@@ -446,11 +446,6 @@ msgstr "Vyskytla sa neočakávaná chyba. Prosím, skúste to opäť neskôr."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "Nie je možné zapisovať do databázy nastavení"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Názov"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1728,11 +1723,6 @@ msgstr "Chyba Google OAuth: {}"
 #, fuzzy, python-brace-format
 msgid "OAuth error: {}"
 msgstr "Chyba GitHub OAuth: {}"
-
-#: cps/opds.py:200
-#, fuzzy
-msgid "description"
-msgstr "Popis"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7227,6 +7217,14 @@ msgstr "Synchronizovať vybrané police s Kobo"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Zobraziť sekciu Prečítané/Neprečítané"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Názov"
+
+#, fuzzy
+#~ msgid "description"
+#~ msgstr "Popis"
 
 #, fuzzy
 #~ msgid "EPUB Fixer scheduled successfully"

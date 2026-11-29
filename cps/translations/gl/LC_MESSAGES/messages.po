@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version:  Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2022-08-11 16:46+0200\n"
 "Last-Translator: pollitor <pollitor@gmx.com>\n"
 "Language-Team: gl\n"
@@ -449,11 +449,6 @@ msgstr "Sucedeu un erro descoñecido. Por favor volva a intentalo máis tarde."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "A configuración da DB non se pode escribir"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Título"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1745,11 +1740,6 @@ msgstr "Erro Google Oauth {}"
 #, fuzzy, python-brace-format
 msgid "OAuth error: {}"
 msgstr "Erro GitHub Oauth {}"
-
-#: cps/opds.py:200
-#, fuzzy
-msgid "description"
-msgstr "Descrición"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7294,6 +7284,14 @@ msgstr "sincronizar andeis seleccionados con Kobo"
 #, fuzzy
 msgid "Show Read/Unread Section"
 msgstr "Mostrar selección lidos/non lidos"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Título"
+
+#, fuzzy
+#~ msgid "description"
+#~ msgstr "Descrición"
 
 #, fuzzy
 #~ msgid "EPUB Fixer scheduled successfully"

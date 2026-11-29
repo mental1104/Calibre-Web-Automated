@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2026-05-14 01:36+0300\n"
 "Last-Translator: İsmail Hakkı Şen <hakki@outlook.com>\n"
 "Language-Team: \n"
@@ -443,10 +443,6 @@ msgstr "Bilinmeyen bir hata oluştu. Lütfen daha sonra tekrar deneyiniz."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "Ayar veri tabanı yazılabilir değil"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-msgid "title"
-msgstr "Başlık"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1752,10 +1748,6 @@ msgstr "Google Oauth hatası: {}"
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr "OAuth hatası: {}"
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "açıklama"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -4496,8 +4488,8 @@ msgid ""
 "\">kindle-epub-fix.netlify.app</a> tool made by <a href=\"https://github.com/"
 "innocenat\">innocenat</a>."
 msgstr ""
-"Bu araç, <a href=\"https://kindle-epub-fix.netlify.app/\">kindle-epub-fix."
-"netlify.app</a> aracından uyarlanmıştır ve <a href=\"https://github.com/"
+"Bu araç, <a href=\"https://kindle-epub-fix.netlify.app/\">kindle-epub-"
+"fix.netlify.app</a> aracından uyarlanmıştır ve <a href=\"https://github.com/"
 "innocenat\">innocenat</a> tarafından geliştirilmiştir."
 
 #: cps/templates/cwa_settings.html:181
@@ -7412,6 +7404,12 @@ msgstr "Seçilen Kitaplıkları Kobo İle Eşitle"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Okunan/Okunmaya Bölümünü Göster"
+
+#~ msgid "title"
+#~ msgstr "Başlık"
+
+#~ msgid "description"
+#~ msgstr "açıklama"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "Kütüphane dönüştürme başarıyla zamanlandı"

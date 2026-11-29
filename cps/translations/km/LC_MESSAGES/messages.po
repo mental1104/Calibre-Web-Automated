@@ -9,7 +9,7 @@ msgstr ""
 "Project-Id-Version:  Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2018-08-27 17:06+0700\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -426,11 +426,6 @@ msgstr ""
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr ""
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "ចំណងជើង"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1675,11 +1670,6 @@ msgstr ""
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr ""
-
-#: cps/opds.py:200
-#, fuzzy
-msgid "description"
-msgstr "ពិពណ៌នា"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7198,3 +7188,11 @@ msgstr ""
 #, fuzzy
 msgid "Show Read/Unread Section"
 msgstr "បង្ហាញជម្រើសស៊េរី"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "ចំណងជើង"
+
+#, fuzzy
+#~ msgid "description"
+#~ msgstr "ពិពណ៌នា"

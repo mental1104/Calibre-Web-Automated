@@ -26,7 +26,7 @@ msgstr ""
 "Project-Id-Version: Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2026-02-11 09:17+0000\n"
 "Last-Translator: Tex <tex@grosist.fr>\n"
 "Language-Team: French\n"
@@ -488,10 +488,6 @@ msgstr "Une erreur inconnue est survenue. Veuillez réessayer plus tard."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "La base de données des paramètres n'est pas accessible en écriture"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-msgid "title"
-msgstr "Titre"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1858,10 +1854,6 @@ msgstr "Erreur Oauth Google : {}"
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr "Erreur OAuth  : {}"
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "Description"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -4661,9 +4653,9 @@ msgid ""
 "\">kindle-epub-fix.netlify.app</a> tool made by <a href=\"https://github.com/"
 "innocenat\">innocenat</a>."
 msgstr ""
-"Cet outil a été adapté à partir de l'outil <a href=\"https://kindle-epub-fix."
-"netlify.app/\">kindle-epub-fix.netlify.app</a> créé par <a href=\"https://"
-"github.com/innocenat\">innocenat</a>."
+"Cet outil a été adapté à partir de l'outil <a href=\"https://kindle-epub-"
+"fix.netlify.app/\">kindle-epub-fix.netlify.app</a> créé par <a "
+"href=\"https://github.com/innocenat\">innocenat</a>."
 
 #: cps/templates/cwa_settings.html:181
 msgid "Enable KOReader Sync (CWA Plugin)"
@@ -7636,6 +7628,12 @@ msgstr "Synchroniser les étagères sélectionnées avec Kobo"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Afficher la section Lu / Non lu"
+
+#~ msgid "title"
+#~ msgstr "Titre"
+
+#~ msgid "description"
+#~ msgstr "Description"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "Conversion de la bibliothèque réussie"

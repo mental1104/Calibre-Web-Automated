@@ -12,7 +12,7 @@ msgstr ""
 "Project-Id-Version: Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2025-11-17 12:21-0300\n"
 "Last-Translator: minakmostoles <xxx@xxx.com>\n"
 "Language-Team: es <LL@li.org>\n"
@@ -465,11 +465,6 @@ msgstr ""
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "La configuración de la Base de Datos no es escribible"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Título"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1811,10 +1806,6 @@ msgstr "Error Google Oauth: {}"
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr "Error de Oauth: {}"
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "Descripción"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7592,6 +7583,13 @@ msgstr "Sincronizar estanterías seleccionadas con Kobo"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Mostrar selección leídos/no leídos"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Título"
+
+#~ msgid "description"
+#~ msgstr "Descripción"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "Conversión de biblioteca programada correctamente"
