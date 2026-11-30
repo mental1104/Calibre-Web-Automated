@@ -2,6 +2,9 @@ import SwiftUI
 
 /// 根视图持有会话；未连接时展示品牌登录页，认证失效后回到同一入口。
 struct LoginView: View {
+    /// 登录表单的焦点顺序，软键盘 Next 可逐项前进，避免键盘重排时依赖点击旧坐标。
+    private enum Field: Hashable { case server, username, password }
+    @FocusState private var focusedField: Field?
     @StateObject private var model = LoginModel()
     @StateObject private var offline = OfflineLibraryModel()
     @State private var showOffline = false
@@ -101,18 +104,23 @@ struct LoginView: View {
                 TextField("Server address", text: $model.address,
                           prompt: Text(verbatim: "https://books.example.com").foregroundColor(.secondary))
                     .keyboardType(.URL).textContentType(.URL).accessibilityIdentifier("serverAddress")
+                    .focused($focusedField, equals: .server).submitLabel(.next)
+                    .onSubmit { focusedField = .username }
                     .padding(12).background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }
             VStack(alignment: .leading, spacing: 8) {
                 Label("Username", systemImage: "person").font(.subheadline.weight(.medium))
                 TextField("Username", text: $model.username)
                     .textContentType(.username).accessibilityIdentifier("username")
+                    .focused($focusedField, equals: .username).submitLabel(.next)
+                    .onSubmit { focusedField = .password }
                     .padding(12).background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }
             VStack(alignment: .leading, spacing: 8) {
                 Label("Password", systemImage: "lock").font(.subheadline.weight(.medium))
                 SecureField("Password", text: $model.password)
                     .textContentType(.password).accessibilityIdentifier("password")
+                    .focused($focusedField, equals: .password)
                     .submitLabel(.go).onSubmit(startSignIn)
                     .padding(12).background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }
@@ -124,6 +132,7 @@ struct LoginView: View {
     /// 保存登录任务以便页面退出时取消；模型负责防止重复提交。
     private func startSignIn() {
         guard model.canSignIn else { return }
+        focusedField = nil
         loginTask = Task { await model.signIn() }
     }
 }

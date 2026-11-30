@@ -328,6 +328,8 @@ struct OfflineLibraryView: View {
                     }
                 }
             }
+            // List 的默认按钮样式会将同一行内多个操作合并响应，阅读与移除必须独立命中。
+            .buttonStyle(.borderless)
             .scrollContentBackground(.hidden).background(LibraryStyle.background)
             .navigationTitle("Offline library")
             .toolbar { Button("Done") { dismiss() } }

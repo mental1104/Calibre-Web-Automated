@@ -220,6 +220,7 @@ final class LibraryPadUITests: XCTestCase {
         add(preview)
         app.terminate()
         app = openOfflineLibrary()
+        XCTAssertTrue(app.staticTexts["Orbit Atlas"].waitForExistence(timeout: 10))
         app.buttons["removeOffline-PDF"].tap()
         XCTAssertTrue(app.staticTexts["No books prepared for offline access yet."].waitForExistence(timeout: 10))
     }
@@ -286,10 +287,9 @@ final class LibraryPadUITests: XCTestCase {
         let server = app.textFields["serverAddress"]
         XCTAssertTrue(server.waitForExistence(timeout: 10))
         server.tap()
-        server.typeText("https://library.example")
-        app.textFields["username"].tap()
-        app.textFields["username"].typeText("reader")
-        app.secureTextFields["password"].tap()
+        // 按真实 Next 焦点顺序填写，避免键盘重排时点击上一帧的输入框坐标。
+        server.typeText("https://library.example\n")
+        app.textFields["username"].typeText("reader\n")
         app.secureTextFields["password"].typeText("fixture-password")
         let submit = app.buttons["signInButton"]
         XCTAssertTrue(submit.isEnabled)
