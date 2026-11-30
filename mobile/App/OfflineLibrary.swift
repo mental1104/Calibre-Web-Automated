@@ -218,7 +218,7 @@ final class OfflineLibraryModel: ObservableObject {
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         query.predicate = NSPredicate(format: "%K ENDSWITH %@", NSMetadataItemFSNameKey, ".json")
         self.query = query
-        for name in [NSMetadataQuery.didFinishGatheringNotification, NSMetadataQuery.didUpdateNotification] {
+        for name in [Notification.Name.NSMetadataQueryDidFinishGathering, Notification.Name.NSMetadataQueryDidUpdate] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.readCloudRecords() }
             })
