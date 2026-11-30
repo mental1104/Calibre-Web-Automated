@@ -125,6 +125,9 @@ final class LibraryModel: ObservableObject {
     /// - Returns: 任务、错误或持久文件状态。
     func downloadState(book: LibraryBook, format: String) -> BookDownloadState {
         let key = book.uuid + ":" + format.uppercased()
+        if let file = downloadStore.file(for: book, format: format) { return .saved(file) }
+        if offline.preparing.contains(key) { return .downloading(BookDownloadProgress(received: 0, expected: nil)) }
+        if let error = offline.errors[key] { return .failed(error) }
         if let state = downloads[key] {
             if case .saved = state {
                 return downloadStore.file(for: book, format: format).map(BookDownloadState.saved) ?? .available
@@ -143,6 +146,11 @@ final class LibraryModel: ObservableObject {
         let key = book.uuid + ":" + format.name.uppercased()
         guard downloadTasks[key] == nil else { return }
         if case .saved = downloadState(book: book, format: format.name) { return }
+        if let shared = offline.cloud.first(where: { $0.id == key }) {
+            // 优先复用其他设备已经准备的成果，不再向 NAS 重复下载同一份书籍。
+            offline.prepare(shared)
+            return
+        }
         let identifier = UUID()
         downloadIDs[key] = identifier
         downloads[key] = .downloading(BookDownloadProgress(received: 0, expected: format.bytes))
@@ -176,7 +184,9 @@ final class LibraryModel: ObservableObject {
     ///   - book: 当前书目。
     ///   - format: 正在下载的格式。
     func cancelDownload(book: LibraryBook, format: String) {
-        downloadTasks[book.uuid + ":" + format.uppercased()]?.cancel()
+        let key = book.uuid + ":" + format.uppercased()
+        downloadTasks[key]?.cancel()
+        offline.cancelPreparation(key)
     }
 
     /// 移除当前账号的一份本地格式，操作失败时保留错误提示，不影响服务器书籍。

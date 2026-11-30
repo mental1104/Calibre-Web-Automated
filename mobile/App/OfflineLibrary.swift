@@ -16,6 +16,7 @@ final class OfflineLibraryModel: ObservableObject {
     private var query: NSMetadataQuery?
     private var observers: [NSObjectProtocol] = []
     private var generation = UUID()
+    private var preparations: [String: Task<Void, Never>] = [:]
 
     /// 恢复最近连接的书库身份，不保存密码或 Cookie，启动时即可读取该账号的离线书目。
     init() {
@@ -52,6 +53,9 @@ final class OfflineLibraryModel: ObservableObject {
     func connect(_ account: LibraryAccount) {
         if self.account?.server == account.server, self.account?.username == account.username { refresh(); return }
         generation = UUID()
+        for task in preparations.values { task.cancel() }
+        preparations = [:]
+        preparing = []
         let current = generation
         self.account = account
         cloudRoot = nil
@@ -122,8 +126,10 @@ final class OfflineLibraryModel: ObservableObject {
         let current = generation
         preparing.insert(record.id)
         errors[record.id] = nil
-        Task {
-            defer { preparing.remove(record.id) }
+        preparations[record.id] = Task {
+            defer {
+                if generation == current { preparing.remove(record.id); preparations[record.id] = nil }
+            }
             do {
                 let source = try Self.cloudFile(record, root: root)
                 try FileManager.default.startDownloadingUbiquitousItem(at: source)
@@ -151,9 +157,17 @@ final class OfflineLibraryModel: ObservableObject {
                 }.value
                 guard generation == current else { return }
                 refresh()
-            } catch { if generation == current { errors[record.id] = "Could not prepare offline access. Check iCloud and try again." } }
+            } catch {
+                if generation == current && !Task.isCancelled {
+                    errors[record.id] = "Could not prepare offline access. Check iCloud and try again."
+                }
+            }
         }
     }
+
+    /// 取消从 iCloud 准备本机副本的等待，不删除共享副本。
+    /// - Parameter identifier: 离线书目稳定标识。
+    func cancelPreparation(_ identifier: String) { preparations[identifier]?.cancel() }
 
     /// 构造受校验的云端书籍路径，不采信云端元数据中的任意目录。
     /// - Parameters:

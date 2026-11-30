@@ -40,7 +40,7 @@ struct LibraryView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title or author")
                     .navigationDestination(for: LibraryBook.self) { book in
-                        BookDetailPane(book: book, model: model)
+                        BookDetailPane(book: book, model: model, offline: offline)
                     }
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -224,6 +224,7 @@ private struct BookCover: View {
 private struct BookDetailPane: View {
     let book: LibraryBook
     @ObservedObject var model: LibraryModel
+    @ObservedObject var offline: OfflineLibraryModel
     @State private var detail: LibraryBookDetail?
     @State private var errorMessage: String?
     @State private var isLoading = false
