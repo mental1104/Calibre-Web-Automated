@@ -107,7 +107,8 @@ public final class LibraryClient {
         config.urlCredentialStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 45
+        // 书籍可能较大；单次无响应仍由请求超时控制，整本下载允许最多一小时。
+        config.timeoutIntervalForResource = 3600
         session = URLSession(configuration: config, delegate: LoginRedirectPolicy(server: url), delegateQueue: nil)
     }
 
@@ -206,6 +207,25 @@ public final class LibraryClient {
     public func cover(bookID: Int) async throws -> Data {
         guard bookID > 0 else { throw LibraryReadError.invalidResponse }
         return try await read(URLRequest(url: server.appendingPathComponent("cover/\(bookID)")), image: true)
+    }
+
+    /// 在当前 Cookie 会话中流式下载一种实际格式；调用方接管成功后的临时文件。
+    /// - Parameters:
+    ///   - book: 已选中的书籍，ID 必须为正。
+    ///   - format: 详情返回的格式名称。
+    ///   - progress: 会话队列上的字节进度回调，不保证在主线程。
+    /// - Returns: 经过响应、文件头和长度检查的临时文件；调用方必须移动或删除。
+    /// - Throws: 下载、认证、权限、文件系统或取消错误。
+    public func download(book: LibraryBook, format: String,
+                         progress: @escaping @Sendable (BookDownloadProgress) -> Void) async throws -> URL {
+        guard book.id > 0, UUID(uuidString: book.uuid) != nil else { throw BookDownloadError.invalidFile }
+        let name = try BookDownloadValidation.format(format)
+        var request = URLRequest(url: server.appendingPathComponent("download/\(book.id)/\(name.lowercased())"))
+        request.timeoutInterval = 60
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let transfer = BookDownloadTransfer(requestURL: request.url!, loginURL: server.appendingPathComponent("login"),
+                                            format: name, progress: progress)
+        return try await transfer.run(session: session, request: request)
     }
 
     /// 读取受保护资源并区分会话过期与权限、网络错误。

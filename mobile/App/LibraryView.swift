@@ -18,7 +18,7 @@ struct LibraryView: View {
     ///   - onDisconnect: 用户断开时清理根会话。
     ///   - onExpired: 会话失效时返回登录页并显示原因。
     init(client: LibraryClient, account: LibraryAccount, onDisconnect: @escaping () -> Void, onExpired: @escaping () -> Void) {
-        _model = StateObject(wrappedValue: LibraryModel(client: client, onExpired: onExpired))
+        _model = StateObject(wrappedValue: LibraryModel(client: client, account: account, onExpired: onExpired))
         self.account = account
         self.onDisconnect = onDisconnect
     }
@@ -284,12 +284,13 @@ private struct BookDetailPane: View {
 
     /// 返回格式与文件大小；宽度不足时上下排列，避免长名称和大小相互挤压。
     /// - Parameter detail: 当前书籍已验证的详情。
-    /// - Returns: 不提供虚假下载交互的格式卡片。
+    /// - Returns: 提供逐格式下载、进度、重试及本地文件导出的卡片。
     private func formats(_ detail: LibraryBookDetail) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Label("Available formats", systemImage: "doc.on.doc").font(.title3.bold())
             ForEach(detail.formats) { format in
-                HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
+                  HStack(alignment: .center, spacing: 14) {
                     Image(systemName: "doc.text").font(.title3).foregroundStyle(LibraryStyle.accent).accessibilityHidden(true)
                     ViewThatFits(in: .horizontal) {
                         HStack {
@@ -302,10 +303,49 @@ private struct BookDetailPane: View {
                             formatSize(format)
                         }
                     }
+                  }
+                  downloadControls(format)
                 }.padding(16).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
             }
             if detail.formats.isEmpty { Text("No files available").foregroundStyle(.secondary) }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+    }
+
+    /// 展示一个格式的下载状态与操作；未知长度用不定进度，成功后提供系统文件分享。
+    /// - Parameter format: 当前格式及服务端声明的大小。
+    /// - Returns: 可访问的下载操作区，不将取消显示为失败。
+    @ViewBuilder
+    private func downloadControls(_ format: LibraryFormat) -> some View {
+        switch model.downloadState(book: book, format: format.name) {
+        case .available:
+            Button("Download", systemImage: "arrow.down.circle") { model.download(book: book, format: format) }
+                .buttonStyle(.bordered).accessibilityIdentifier("download-\(format.name)")
+        case .downloading(let progress):
+            VStack(alignment: .leading, spacing: 10) {
+                if let expected = progress.expected, expected > 0 {
+                    ProgressView(value: min(Double(progress.received) / Double(expected), 1))
+                } else { ProgressView() }
+                Text("Downloaded \(ByteCountFormatter.string(fromByteCount: progress.received, countStyle: .file))")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Cancel download") { model.cancelDownload(book: book, format: format.name) }
+                    .accessibilityIdentifier("cancelDownload-\(format.name)")
+            }
+        case .saved(let file):
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Downloaded", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green).accessibilityIdentifier("downloaded-\(format.name)")
+                ShareLink(item: file) { Label("Share file", systemImage: "square.and.arrow.up") }
+                    .accessibilityIdentifier("shareDownload-\(format.name)")
+                Button("Remove download", role: .destructive) { model.removeDownload(book: book, format: format.name) }
+                    .accessibilityIdentifier("removeDownload-\(format.name)")
+            }
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 10) {
+                Text(message).font(.subheadline).foregroundStyle(.red).accessibilityIdentifier("downloadError-\(format.name)")
+                Button("Retry download") { model.download(book: book, format: format) }
+                    .buttonStyle(.bordered).accessibilityIdentifier("download-\(format.name)")
+            }
+        }
     }
 
     /// 返回独立可访问的格式大小，保留既有 UI 验收标识。

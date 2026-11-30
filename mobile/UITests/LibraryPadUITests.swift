@@ -195,6 +195,67 @@ final class LibraryPadUITests: XCTestCase {
         add(image)
     }
 
+    /// 下载后重启应用并重新登录，仍能找到文件；移除仅清理本地下载。
+    func testDownloadPersistsAfterRelaunchAndCanBeRemoved() {
+        var app = signInToFixture()
+        openFirstBook(app)
+        let download = app.buttons["download-PDF"]
+        reveal(download, in: app.scrollViews["bookDetail"])
+        download.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloaded-PDF"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["shareDownload-PDF"].exists)
+        app.terminate()
+        app = signInToFixture()
+        openFirstBook(app)
+        let remove = app.buttons["removeDownload-PDF"]
+        reveal(remove, in: app.scrollViews["bookDetail"])
+        XCTAssertTrue(app.descendants(matching: .any)["downloaded-PDF"].firstMatch.exists)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iPad Downloaded PDF"
+        image.lifetime = .keepAlways
+        add(image)
+        remove.tap()
+        XCTAssertTrue(app.buttons["download-PDF"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["downloaded-PDF"].firstMatch.exists)
+    }
+
+    /// 无下载权限时显示明确错误与重试入口，不显示已下载或文件分享。
+    func testDownloadPermissionErrorCanBeRetried() {
+        let app = signInToFixture(arguments: ["--ui-download-forbidden"])
+        openFirstBook(app)
+        let download = app.buttons["download-PDF"]
+        reveal(download, in: app.scrollViews["bookDetail"])
+        download.tap()
+        XCTAssertTrue(app.staticTexts["downloadError-PDF"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["downloadError-PDF"].label, "Your account cannot access this resource.")
+        XCTAssertTrue(app.buttons["download-PDF"].isEnabled)
+        XCTAssertFalse(app.buttons["shareDownload-PDF"].exists)
+        app.buttons["download-PDF"].tap()
+        XCTAssertTrue(app.staticTexts["downloadError-PDF"].waitForExistence(timeout: 10))
+    }
+
+    /// 打开第一本虚构书籍，保留真实导航点击路径。
+    /// - Parameter app: 已登录测试应用。
+    private func openFirstBook(_ app: XCUIApplication) {
+        let book = app.buttons["book-1"]
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        book.tap()
+        XCTAssertTrue(app.staticTexts["detailTitle"].waitForExistence(timeout: 10))
+    }
+
+    /// 将目标操作滚动到详情可交互区域，避免依赖固定屏幕高度。
+    /// - Parameters:
+    ///   - element: 需要操作的按钮。
+    ///   - scroll: 包含按钮的详情滚动区域。
+    private func reveal(_ element: XCUIElement, in scroll: XCUIElement) {
+        for _ in 0..<8 {
+            if element.exists && element.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 10))
+        XCTAssertTrue(element.isHittable)
+    }
+
     /// 使用 Debug HTTP 桩完成真实 UI 登录动作，不使用生产账号。
     /// - Parameters:
     ///   - empty: 是否模拟空书库。

@@ -1,6 +1,12 @@
 import Foundation
 import Combine
 import LibraryConnection
+import CryptoKit
+
+/// 一个书籍格式的本地下载状态；已下载文件仍由私有存储目录管理。
+enum BookDownloadState {
+    case available, downloading(BookDownloadProgress), saved(URL), failed(String)
+}
 
 /// 在主线程管理书库分页、搜索与会话失效，异步旧响应不得覆盖较新的搜索结果。
 @MainActor
@@ -12,6 +18,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var canLoadMore = false
     @Published private(set) var errorMessage: String?
+    @Published private var downloads: [String: BookDownloadState] = [:]
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private let downloadStore: BookDownloadStore
     private let client: LibraryClient
     private let onExpired: () -> Void
     private var generation = 0
@@ -24,10 +33,15 @@ final class LibraryModel: ObservableObject {
     /// 保存当前会话及失效处理器；封面缓存限制为 32 MB 和 128 张，不写磁盘。
     /// - Parameters:
     ///   - client: 登录成功且由根视图持有的客户端。
+    ///   - account: 服务端地址及用户名，用于隔离不同账号的本地下载。
     ///   - onExpired: 认证失效时在主线程调用，清理账号并返回登录页。
-    init(client: LibraryClient, onExpired: @escaping () -> Void) {
+    init(client: LibraryClient, account: LibraryAccount, onExpired: @escaping () -> Void) {
         self.client = client
         self.onExpired = onExpired
+        let identity = account.server.absoluteString + "\n" + account.username
+        let key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        downloadStore = BookDownloadStore(directory: root.appendingPathComponent("Downloads").appendingPathComponent(key))
         covers.countLimit = 128
         covers.totalCostLimit = 32 * 1024 * 1024
     }
@@ -102,6 +116,70 @@ final class LibraryModel: ObservableObject {
             if !Task.isCancelled { _ = handleSession(error) }
             return nil
         }
+    }
+
+    /// 读取当前格式的任务状态，或从当前账号目录恢复应用重启前的已下载文件。
+    /// - Parameters:
+    ///   - book: 当前书目。
+    ///   - format: 实际格式名。
+    /// - Returns: 任务、错误或持久文件状态。
+    func downloadState(book: LibraryBook, format: String) -> BookDownloadState {
+        let key = book.uuid + ":" + format.uppercased()
+        if let state = downloads[key] { return state }
+        if let file = downloadStore.file(for: book, format: format) { return .saved(file) }
+        return .available
+    }
+
+    /// 启动一个格式的下载；同一格式只允许一个任务，离开详情页后任务仍在书库会话中运行。
+    /// - Parameters:
+    ///   - book: 正在查看的书目。
+    ///   - format: 详情中选择的实际格式。
+    func download(book: LibraryBook, format: LibraryFormat) {
+        let key = book.uuid + ":" + format.name.uppercased()
+        guard downloadTasks[key] == nil else { return }
+        if case .saved = downloadState(book: book, format: format.name) { return }
+        downloads[key] = .downloading(BookDownloadProgress(received: 0, expected: format.bytes))
+        downloadTasks[key] = Task {
+            defer { downloadTasks[key] = nil }
+            do {
+                let temporary = try await client.download(book: book, format: format.name) { [weak self] progress in
+                    Task { @MainActor in
+                        // 完成或取消后到达的进度不能覆盖最终状态，也不能复活已结束的任务。
+                        guard let self, case .downloading = self.downloads[key] else { return }
+                        self.downloads[key] = .downloading(progress)
+                    }
+                }
+                defer { try? FileManager.default.removeItem(at: temporary) }
+                try Task.checkCancellation()
+                downloads[key] = .saved(try downloadStore.save(temporary, book: book, format: format.name))
+            } catch {
+                if Task.isCancelled || (error as? URLError)?.code == .cancelled { downloads[key] = .available }
+                else {
+                    downloads[key] = .failed(error.localizedDescription)
+                    _ = handleSession(error)
+                }
+            }
+        }
+    }
+
+    /// 取消一个格式的网络传输；临时文件清理由接收器完成，界面等待任务结束后可重试。
+    /// - Parameters:
+    ///   - book: 当前书目。
+    ///   - format: 正在下载的格式。
+    func cancelDownload(book: LibraryBook, format: String) {
+        downloadTasks[book.uuid + ":" + format.uppercased()]?.cancel()
+    }
+
+    /// 移除当前账号的一份本地格式，操作失败时保留错误提示，不影响服务器书籍。
+    /// - Parameters:
+    ///   - book: 当前书目。
+    ///   - format: 已下载格式。
+    func removeDownload(book: LibraryBook, format: String) {
+        let key = book.uuid + ":" + format.uppercased()
+        do {
+            try downloadStore.remove(book: book, format: format)
+            downloads[key] = .available
+        } catch { downloads[key] = .failed("Could not remove the local file. Please try again.") }
     }
 
     /// 只对认证失效执行退出，清空所有用户级缓存和旧请求编号。

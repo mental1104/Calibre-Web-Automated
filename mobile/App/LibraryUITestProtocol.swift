@@ -36,6 +36,16 @@ final class LibraryUITestProtocol: URLProtocol {
             respond(url: url, body: "{\"total\":\(matching.count),\"totalNotFiltered\":\(all.count),\"rows\":[\(rows.joined(separator: ","))]}")
         } else if path.hasPrefix("/ajax/book/"), let record = Self.records.first(where: { path.hasSuffix($0.uuid) }) {
             respond(url: url, body: "{\"application_id\":\(record.id),\"uuid\":\"\(record.uuid)\",\"comments\":\"<p>A journey through the stars.</p>\",\"publishers\":[\"Example Press\"],\"formats\":[\"EPUB\",\"PDF\"],\"format_metadata\":{\"EPUB\":{\"size\":2048},\"PDF\":{\"size\":4096}}}")
+        } else if path.hasPrefix("/download/") {
+            if ProcessInfo.processInfo.arguments.contains("--ui-download-forbidden") {
+                respond(url: url, body: "{}", status: 403)
+                return
+            }
+            let pdf = path.hasSuffix("/pdf")
+            let prefix = pdf ? Data("%PDF-1.7\n".utf8) : Data([0x50, 0x4b, 0x03, 0x04])
+            let data = prefix + Data(repeating: 0x20, count: (pdf ? 4096 : 2048) - prefix.count)
+            deliver(url: url, data: data, type: pdf ? "application/pdf" : "application/epub+zip", status: 200,
+                    headers: ["Content-Disposition": "attachment; filename=book.\(pdf ? "pdf" : "epub")", "Content-Length": String(data.count)])
         } else if path.hasPrefix("/cover/") {
             if ProcessInfo.processInfo.arguments.contains("--ui-missing-covers") {
                 respond(url: url, body: "{}", status: 404)
@@ -62,8 +72,11 @@ final class LibraryUITestProtocol: URLProtocol {
     ///   - data: 响应正文。
     ///   - type: 响应 MIME。
     ///   - status: HTTP 状态码。
-    private func deliver(url: URL, data: Data, type: String, status: Int) {
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+    ///   - headers: 附件及长度等场景响应头。
+    private func deliver(url: URL, data: Data, type: String, status: Int, headers: [String: String] = [:]) {
+        var fields = headers
+        fields["Content-Type"] = type
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
