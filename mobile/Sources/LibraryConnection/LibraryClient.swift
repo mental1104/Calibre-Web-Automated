@@ -223,6 +223,12 @@ public final class LibraryClient {
         var request = URLRequest(url: server.appendingPathComponent("download/\(book.id)/\(name.lowercased())"))
         request.timeoutInterval = 60
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        // 显式从当前会话取出与下载 URL 匹配的 Cookie，任务委托和自定义协议都使用同一认证请求。
+        if let cookies = session.configuration.httpCookieStorage?.cookies(for: request.url!), !cookies.isEmpty {
+            for (name, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+        }
         let transfer = BookDownloadTransfer(requestURL: request.url!, loginURL: server.appendingPathComponent("login"),
                                             format: name, progress: progress)
         return try await transfer.run(session: session, request: request)

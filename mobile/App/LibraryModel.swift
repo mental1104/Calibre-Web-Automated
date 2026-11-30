@@ -20,6 +20,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private var downloads: [String: BookDownloadState] = [:]
     private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private var downloadIDs: [String: UUID] = [:]
     private let downloadStore: BookDownloadStore
     private let client: LibraryClient
     private let onExpired: () -> Void
@@ -138,14 +139,17 @@ final class LibraryModel: ObservableObject {
         let key = book.uuid + ":" + format.name.uppercased()
         guard downloadTasks[key] == nil else { return }
         if case .saved = downloadState(book: book, format: format.name) { return }
+        let identifier = UUID()
+        downloadIDs[key] = identifier
         downloads[key] = .downloading(BookDownloadProgress(received: 0, expected: format.bytes))
         downloadTasks[key] = Task {
-            defer { downloadTasks[key] = nil }
+            defer { downloadTasks[key] = nil; downloadIDs[key] = nil }
             do {
                 let temporary = try await client.download(book: book, format: format.name) { [weak self] progress in
                     Task { @MainActor in
                         // 完成或取消后到达的进度不能覆盖最终状态，也不能复活已结束的任务。
-                        guard let self, case .downloading = self.downloads[key] else { return }
+                        guard let self, self.downloadIDs[key] == identifier,
+                              case .downloading = self.downloads[key] else { return }
                         self.downloads[key] = .downloading(progress)
                     }
                 }
