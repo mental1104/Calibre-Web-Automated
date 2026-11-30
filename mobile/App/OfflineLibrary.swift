@@ -2,6 +2,7 @@ import SwiftUI
 import LibraryConnection
 import CryptoKit
 import QuickLook
+import UniformTypeIdentifiers
 
 /// 管理本机离线书库和 iCloud 副本发现；本机可用状态始终由完整本地文件决定。
 @MainActor
@@ -13,6 +14,7 @@ final class OfflineLibraryModel: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     private var account: LibraryAccount?
     private var cloudRoot: URL?
+    private var sharedFolder: URL?
     private var query: NSMetadataQuery?
     private var observers: [NSObjectProtocol] = []
     private var generation = UUID()
@@ -29,6 +31,7 @@ final class OfflineLibraryModel: ObservableObject {
     /// 释放 iCloud 元数据查询及观察器，防止界面生命周期外持续监听。
     deinit {
         query?.stop()
+        sharedFolder?.stopAccessingSecurityScopedResource()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
@@ -48,7 +51,7 @@ final class OfflineLibraryModel: ObservableObject {
         return BookDownloadStore(directory: root.appendingPathComponent("Downloads").appendingPathComponent(key(account)))
     }
 
-    /// 切换书库并异步定位 iCloud 容器；容器不可用时仍保留明确的本机离线能力。
+    /// 切换书库并恢复用户授权的 iCloud Drive 文件夹；未授权时仍保留本机离线能力。
     /// - Parameter account: 当前登录或最近使用的书库，不包含凭据。
     func connect(_ account: LibraryAccount) {
         if self.account?.server == account.server, self.account?.username == account.username { refresh(); return }
@@ -67,24 +70,50 @@ final class OfflineLibraryModel: ObservableObject {
         UserDefaults.standard.set(account.server.absoluteString, forKey: "offline.server")
         UserDefaults.standard.set(account.username, forKey: "offline.username")
         refresh()
-        status = "Checking iCloud. Books remain available on this iPad."
-        Task {
-            let container = await Task.detached(priority: .utility) {
-                guard FileManager.default.ubiquityIdentityToken != nil else { return Optional<URL>.none }
-                return FileManager.default.url(forUbiquityContainerIdentifier: "iCloud.com.mental1104.LibraryPad")
-            }.value
-            guard generation == current else { return }
-            guard let container else {
-                status = "iCloud unavailable. Offline books are saved on this iPad."
-                return
+        sharedFolder?.stopAccessingSecurityScopedResource()
+        sharedFolder = nil
+        guard let bookmark = UserDefaults.standard.data(forKey: "offline.sharedFolder") else {
+            status = "Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad."
+            return
+        }
+        do {
+            var stale = false
+            let folder = try URL(resolvingBookmarkData: bookmark, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale)
+            guard folder.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+            sharedFolder = folder
+            if stale {
+                let data = try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+                UserDefaults.standard.set(data, forKey: "offline.sharedFolder")
             }
-            cloudRoot = container.appendingPathComponent("Documents/OfflineBooks").appendingPathComponent(Self.key(account))
+            guard generation == current else { return }
+            cloudRoot = folder.appendingPathComponent("LibraryOffline").appendingPathComponent(Self.key(account))
             status = "iCloud shares copies. Offline access is prepared separately on each device."
             startQuery()
-            // 容器迟于网络下载就绪时，补发已有本机成果；不自动删除云端内容。
             for record in local { publish(record) }
+        } catch {
+            sharedFolder?.stopAccessingSecurityScopedResource()
+            sharedFolder = nil
+            cloudRoot = nil
+            status = "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad."
         }
     }
+
+    /// 保存系统文件选择器授予的目录书签，不依赖付费开发者团队的应用专属容器。
+    /// - Parameter folder: 用户在 iCloud Drive 中选择的目录。
+    /// - Throws: 非 iCloud 目录、授权或书签保存失败。
+    func chooseFolder(_ folder: URL) throws {
+        guard folder.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+        defer { folder.stopAccessingSecurityScopedResource() }
+        let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isUbiquitousItemKey])
+        guard values.isDirectory == true, values.isUbiquitousItem == true else { throw BookDownloadError.invalidFile }
+        let data = try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        UserDefaults.standard.set(data, forKey: "offline.sharedFolder")
+        if account != nil { reconnectCloud() }
+        else { status = "Shared folder selected. Connect to your library once to prepare books for offline access." }
+    }
+
+    /// 选择器拒绝或目录不适用时保留本机书籍，并显示可执行的恢复提示。
+    func folderSelectionFailed() { status = "Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad." }
 
     /// 刷新本机目录，不要求登录或连接书库服务。
     func refresh() {
@@ -215,7 +244,9 @@ final class OfflineLibraryModel: ObservableObject {
     /// 使用系统元数据查询发现其他设备新增的离线成果，元数据文件按需取回。
     private func startQuery() {
         let query = NSMetadataQuery()
-        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        guard let root = cloudRoot else { return }
+        // 只搜索用户明确授权的目录，不要求访问应用专属的 iCloud 容器。
+        query.searchScopes = [root]
         query.predicate = NSPredicate(format: "%K ENDSWITH %@", NSMetadataItemFSNameKey, ".json")
         self.query = query
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering, Notification.Name.NSMetadataQueryDidUpdate] {
@@ -248,6 +279,7 @@ final class OfflineLibraryModel: ObservableObject {
 struct OfflineLibraryView: View {
     @ObservedObject var model: OfflineLibraryModel
     @State private var preview: URL?
+    @State private var chooseFolder = false
     @Environment(\.dismiss) private var dismiss
 
     /// 返回离线书目列表和系统阅读预览，导出文件作为次级操作。
@@ -256,6 +288,8 @@ struct OfflineLibraryView: View {
             List {
                 Section {
                     Text(model.status).font(.subheadline).foregroundStyle(.secondary)
+                    Button("Choose iCloud Drive folder", systemImage: "icloud") { chooseFolder = true }
+                        .accessibilityIdentifier("chooseOfflineCloudFolder")
                 }
                 Section("On this iPad") {
                     ForEach(model.local) { record in
@@ -291,6 +325,13 @@ struct OfflineLibraryView: View {
             .navigationTitle("Offline library")
             .toolbar { Button("Done") { dismiss() } }
             .quickLookPreview($preview)
+            .fileImporter(isPresented: $chooseFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+                do {
+                    if let folder = try result.get().first { try model.chooseFolder(folder) }
+                } catch {
+                    if (error as NSError).code != NSUserCancelledError { model.folderSelectionFailed() }
+                }
+            }
             .onAppear { model.refresh() }
             .refreshable { model.refresh(); model.didSave() }
         }

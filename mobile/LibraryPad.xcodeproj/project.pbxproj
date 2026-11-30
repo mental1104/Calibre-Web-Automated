@@ -87,8 +87,6 @@
             buildSettings = {
                 CODE_SIGN_STYLE = Automatic;
                 DEVELOPMENT_TEAM = 2FASXSF48C;
-                CODE_SIGN_ENTITLEMENTS = App/LibraryPad.entitlements;
-                INFOPLIST_FILE = App/Info.plist;
                 CURRENT_PROJECT_VERSION = 1;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_KEY_CFBundleDisplayName = Library;
@@ -112,8 +110,6 @@
             buildSettings = {
                 CODE_SIGN_STYLE = Automatic;
                 DEVELOPMENT_TEAM = 2FASXSF48C;
-                CODE_SIGN_ENTITLEMENTS = App/LibraryPad.entitlements;
-                INFOPLIST_FILE = App/Info.plist;
                 CURRENT_PROJECT_VERSION = 1;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_KEY_CFBundleDisplayName = Library;
