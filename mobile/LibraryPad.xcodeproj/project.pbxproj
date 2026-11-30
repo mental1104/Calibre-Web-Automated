@@ -11,9 +11,11 @@
         C00000000000000000000001 = {isa = PBXBuildFile; fileRef = C00000000000000000000011; };
         C00000000000000000000002 = {isa = PBXBuildFile; fileRef = C00000000000000000000012; };
         C00000000000000000000003 = {isa = PBXBuildFile; fileRef = C00000000000000000000013; };
+        C00000000000000000000004 = {isa = PBXBuildFile; fileRef = C00000000000000000000014; };
         C00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryModel.swift; sourceTree = "<group>"; };
         C00000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
         C00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryUITestProtocol.swift; sourceTree = "<group>"; };
+        C00000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStyle.swift; sourceTree = "<group>"; };
         B00000000000000000000001 /* LibraryPadUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011; };
         B00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPadUITests.swift; sourceTree = "<group>"; };
         B00000000000000000000014 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LibraryPadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -23,7 +25,7 @@
         A00000000000000000000014 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LibraryPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
         A00000000000000000000020 = {isa = PBXGroup; children = (A00000000000000000000021, B00000000000000000000021, A00000000000000000000022); sourceTree = "<group>"; };
         B00000000000000000000021 = {isa = PBXGroup; children = (B00000000000000000000011); path = UITests; sourceTree = "<group>"; };
-        A00000000000000000000021 = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, C00000000000000000000011, C00000000000000000000012, C00000000000000000000013); path = App; sourceTree = "<group>"; };
+        A00000000000000000000021 = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, C00000000000000000000011, C00000000000000000000012, C00000000000000000000013, C00000000000000000000014); path = App; sourceTree = "<group>"; };
         A00000000000000000000022 = {isa = PBXGroup; children = (A00000000000000000000014, B00000000000000000000014); name = Products; sourceTree = "<group>"; };
         A00000000000000000000030 = {
             isa = PBXProject;
@@ -52,7 +54,7 @@
             productReference = A00000000000000000000014;
             productType = "com.apple.product-type.application";
         };
-        A00000000000000000000040 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, C00000000000000000000001, C00000000000000000000002, C00000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000040 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, C00000000000000000000001, C00000000000000000000002, C00000000000000000000003, C00000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
         B00000000000000000000031 = {
             isa = PBXNativeTarget;
             buildConfigurationList = B00000000000000000000051;

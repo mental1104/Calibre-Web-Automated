@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// 仅 Debug UI 测试启用的 HTTP 响应桩，运行真实登录与书库适配路径，不连接生产库。
 final class LibraryUITestProtocol: URLProtocol {
@@ -36,9 +37,12 @@ final class LibraryUITestProtocol: URLProtocol {
         } else if path.hasPrefix("/ajax/book/"), let record = Self.records.first(where: { path.hasSuffix($0.uuid) }) {
             respond(url: url, body: "{\"application_id\":\(record.id),\"uuid\":\"\(record.uuid)\",\"comments\":\"<p>A journey through the stars.</p>\",\"publishers\":[\"Example Press\"],\"formats\":[\"EPUB\",\"PDF\"],\"format_metadata\":{\"EPUB\":{\"size\":2048},\"PDF\":{\"size\":4096}}}")
         } else if path.hasPrefix("/cover/") {
-            // 透明小图仅用于确认认证封面通路，不依赖外部图片服务。
-            let bytes = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
-            deliver(url: url, data: bytes, type: "image/png", status: 200)
+            if ProcessInfo.processInfo.arguments.contains("--ui-missing-covers") {
+                respond(url: url, body: "{}", status: 404)
+                return
+            }
+            let id = Int(url.lastPathComponent) ?? 1
+            deliver(url: url, data: Self.coverImage(id: id), type: "image/png", status: 200)
         } else { respond(url: url, body: "{}", status: 404) }
     }
 
@@ -66,6 +70,33 @@ final class LibraryUITestProtocol: URLProtocol {
     }
     /// 同步响应无后台任务需要停止。
     override func stopLoading() {}
+
+    /// 绘制虚构书籍的确定性封面，让截图检查真实图片的比例与排版，不依赖外部素材。
+    /// - Parameter id: 测试书目编号，用于选择颜色、书名和作者。
+    /// - Returns: 固定 240 × 360 像素的 PNG；仅 Debug 测试桩使用。
+    private static func coverImage(id: Int) -> Data {
+        let record = records.first(where: { $0.id == id }) ?? records[0]
+        let colors = [UIColor(red: 0.16, green: 0.29, blue: 0.37, alpha: 1),
+                      UIColor(red: 0.26, green: 0.36, blue: 0.30, alpha: 1),
+                      UIColor(red: 0.40, green: 0.24, blue: 0.23, alpha: 1)]
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 240, height: 360), format: format).pngData { context in
+            colors[(max(1, id) - 1) % colors.count].setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 240, height: 360))
+            UIColor.white.withAlphaComponent(0.16).setStroke()
+            for value in stride(from: 28, through: 110, by: 20) {
+                let radius = CGFloat(value)
+                let circle = UIBezierPath(ovalIn: CGRect(x: 120 - radius, y: 220 - radius, width: radius * 2, height: radius * 2))
+                circle.lineWidth = 1.5
+                circle.stroke()
+            }
+            let title: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.white]
+            (record.title as NSString).draw(in: CGRect(x: 22, y: 28, width: 196, height: 100), withAttributes: title)
+            let author: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: UIColor.white.withAlphaComponent(0.8)]
+            (record.author as NSString).draw(in: CGRect(x: 22, y: 320, width: 196, height: 30), withAttributes: author)
+        }
+    }
 
     /// 三本虚构书籍，用于分页、作者搜索与详情选择。
     private static let records: [(id: Int, uuid: String, title: String, author: String)] = [

@@ -64,6 +64,10 @@ final class LibraryPadUITests: XCTestCase {
     /// 用户故事：登录后按作者找书，打开详情，看到格式、大小和简介；横屏仍可阅读。
     func testBrowseSearchAndOpenBookFormats() {
         let app = signInToFixture()
+        let grid = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        grid.name = "iPad Cover Grid Portrait"
+        grid.lifetime = .keepAlways
+        add(grid)
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -147,12 +151,55 @@ final class LibraryPadUITests: XCTestCase {
         XCTAssertFalse(app.buttons["signInButton"].isEnabled)
     }
 
+    /// 网格在横屏可以翻页、进入详情并返回；缺封面时仍保留可点击的书籍入口。
+    func testCoverGridNavigationInLandscapeWithMissingCovers() {
+        let app = signInToFixture(arguments: ["--ui-missing-covers"])
+        waitForOrientation(.landscapeLeft, app: app)
+        let grid = app.scrollViews["bookList"]
+        let first = app.buttons["book-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iPad Cover Grid Landscape Missing Covers"
+        image.lifetime = .keepAlways
+        add(image)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["detailTitle"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["Books"].tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable)
+    }
+
+    /// 辅助功能大字号下仍能从封面打开详情并滚动查看格式大小。
+    func testLibraryWithAccessibilityTextSize() {
+        let app = signInToFixture(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let first = app.buttons["book-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        if !first.isHittable { app.scrollViews["bookList"].swipeUp() }
+        first.tap()
+        let detail = app.scrollViews["bookDetail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        let size = app.staticTexts["formatSize-PDF"]
+        for _ in 0..<8 {
+            if size.exists && size.isHittable { break }
+            detail.swipeUp()
+        }
+        XCTAssertTrue(size.isHittable)
+        XCTAssertEqual(size.label, "4 KB")
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iPad Accessibility Text Details"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     /// 使用 Debug HTTP 桩完成真实 UI 登录动作，不使用生产账号。
-    /// - Parameter empty: 是否模拟空书库。
+    /// - Parameters:
+    ///   - empty: 是否模拟空书库。
+    ///   - arguments: 附加的确定性界面场景参数，不携带生产凭据。
     /// - Returns: 已完成登录并进入书库的应用对象。
-    private func signInToFixture(empty: Bool = false) -> XCUIApplication {
+    private func signInToFixture(empty: Bool = false, arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-library-fixture"] + (empty ? ["--ui-empty-library"] : [])
+        app.launchArguments = ["--ui-library-fixture"] + (empty ? ["--ui-empty-library"] : []) + arguments
         app.launch()
         let server = app.textFields["serverAddress"]
         XCTAssertTrue(server.waitForExistence(timeout: 10))
@@ -164,9 +211,13 @@ final class LibraryPadUITests: XCTestCase {
         app.secureTextFields["password"].typeText("fixture-password")
         let submit = app.buttons["signInButton"]
         XCTAssertTrue(submit.isEnabled)
-        submit.tap()
-        // 使用实际 CollectionView 类型，避免冷启动时全树 Any 查询命中尚未刷新的快照。
-        XCTAssertTrue(app.collectionViews["bookList"].waitForExistence(timeout: 30))
+        if submit.isHittable { submit.tap() }
+        else {
+            // 大字号时按钮可能被软键盘遮住，使用用户可见的 Go 提交同一登录表单。
+            app.secureTextFields["password"].typeText("\n")
+        }
+        // 网格由原生 ScrollView 承载，等待明确类型而非在冷启动时遍历整棵可访问树。
+        XCTAssertTrue(app.scrollViews["bookList"].waitForExistence(timeout: 30))
         return app
     }
 }

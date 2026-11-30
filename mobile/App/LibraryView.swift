@@ -1,19 +1,21 @@
 import SwiftUI
 import LibraryConnection
 
-/// iPad 三栏书库：账号侧栏、可搜索分页列表、书籍详情；窄窗口由系统折叠导航。
+/// iPad 书库使用品牌侧栏和封面网格，详情在内容栏内导航，窄窗口先展示书库。
 struct LibraryView: View {
     @StateObject private var model: LibraryModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var compactColumn: NavigationSplitViewColumn = .content
+    @State private var compactColumn: NavigationSplitViewColumn = .detail
+    @State private var path: [LibraryBook] = []
+    @Environment(\.dynamicTypeSize) private var typeSize
     let account: LibraryAccount
     let onDisconnect: () -> Void
 
-    /// 将当前登录会话接入书库，保持状态对象在界面刷新时不被重建。
+    /// 将当前认证会话接入书库，状态对象跨界面刷新保持不变。
     /// - Parameters:
     ///   - client: 已认证的客户端。
     ///   - account: 当前书库与账号摘要。
-    ///   - onDisconnect: 用户主动断开时清理根会话。
+    ///   - onDisconnect: 用户断开时清理根会话。
     ///   - onExpired: 会话失效时返回登录页并显示原因。
     init(client: LibraryClient, account: LibraryAccount, onDisconnect: @escaping () -> Void, onExpired: @escaping () -> Void) {
         _model = StateObject(wrappedValue: LibraryModel(client: client, onExpired: onExpired))
@@ -21,160 +23,292 @@ struct LibraryView: View {
         self.onDisconnect = onDisconnect
     }
 
-    /// 返回原生分栏导航，并按关键词取消、替换旧的第一页查询。
+    /// 返回原生双栏导航，搜索仍复用既有可取消请求，不改变认证与分页协议。
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            List {
-                Label("All books", systemImage: "books.vertical")
-                Section("Account") {
-                    Text(account.username)
-                    Text(account.server.host ?? "").font(.caption).foregroundStyle(.secondary)
-                }
-            }.navigationTitle("Library")
-                .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
-        } content: {
-            bookList
-                .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 400)
-                .navigationTitle("Books")
-                .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title or author")
-                .toolbar {
-                    Button("Disconnect", action: onDisconnect).accessibilityIdentifier("disconnectLibrary")
-                }
+            sidebar.navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
         } detail: {
-            BookDetailPane(book: model.selectedBook, model: model)
+            NavigationStack(path: $path) {
+                bookGrid
+                    .navigationTitle("Books")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title or author")
+                    .navigationDestination(for: LibraryBook.self) { book in
+                        BookDetailPane(book: book, model: model)
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                Button("Disconnect", role: .destructive, action: onDisconnect)
+                                    .accessibilityIdentifier("disconnectLibrary")
+                            } label: { Label("Account", systemImage: "person.crop.circle") }
+                        }
+                    }
+            }
+            .toolbarBackground(LibraryStyle.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         }
         .navigationSplitViewStyle(.balanced)
-        .onChange(of: model.selectedBook) { _, book in
-            // 竖屏或窄分屏时先显示书目列表，只有选中书籍才进入详情。
-            compactColumn = book == nil ? .content : .detail
-        }
         .task(id: model.search) {
             do {
                 if !model.search.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
                 try Task.checkCancellation()
                 await model.load()
-            } catch { /* 搜索输入变化或页面关闭时正常取消，不显示错误。 */ }
+            } catch { /* 输入变化或页面关闭时正常取消，不显示错误。 */ }
         }
     }
 
-    /// 返回结果列表、分页入口与可重试状态；刷新不清除已加载的同一查询结果。
-    private var bookList: some View {
-        List(selection: $model.selectedBook) {
-            ForEach(model.books) { book in
-                NavigationLink(value: book) {
-                    HStack(spacing: 14) {
-                        BookCover(bookID: book.id, model: model).frame(width: 44, height: 64)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(book.title).font(.headline)
-                            Text(book.authors).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                }.accessibilityIdentifier("book-\(book.id)")
-            }
-            if let error = model.errorMessage {
-                Text(error).foregroundStyle(.red).accessibilityIdentifier("libraryError")
-                Button("Retry") { Task { await model.retry() } }
-            }
-            if model.isLoading { ProgressView("Loading books...") }
-            if model.canLoadMore {
-                Button("Load more") { Task { await model.load(append: true) } }
-                    .disabled(model.isLoading).accessibilityIdentifier("loadMoreBooks")
-            }
-            if !model.books.isEmpty { Text("\(model.total) books").font(.caption).foregroundStyle(.secondary) }
+    /// 侧栏仅保留可用入口；再次选择书库会返回网格并清除搜索，底部可断开账号。
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                LibraryBrand().padding(.top, 16)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("BROWSE").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
+                    Button {
+                        path = []
+                        model.search = ""
+                        compactColumn = .detail
+                    } label: {
+                        Label("All books", systemImage: "books.vertical")
+                            .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            .foregroundStyle(LibraryStyle.accent)
+                            .background(LibraryStyle.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain)
+                }
+            }.padding(20)
         }
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 14) {
+                Divider()
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "person.crop.circle.fill").font(.title2).foregroundStyle(LibraryStyle.accent)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(account.username).font(.subheadline.weight(.semibold))
+                        Text(account.server.host ?? "").font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(2).textSelection(.enabled)
+                    }
+                }
+                Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", action: onDisconnect)
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LibraryStyle.sidebar)
+        }
+        .background(LibraryStyle.sidebar)
+    }
+
+    /// 封面网格使用可访问的导航卡片；大字号放宽单列宽度，错误、分页与刷新仍可操作。
+    private var bookGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(model.search.isEmpty ? "Your library" : "Search results")
+                        .font(.system(.largeTitle, design: .serif).weight(.semibold))
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2).fill(LibraryStyle.accent).frame(width: 20, height: 3)
+                            .accessibilityHidden(true)
+                        Text("\(model.total) books").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 260 : 156,
+                                                     maximum: typeSize.isAccessibilitySize ? 480 : 220), spacing: 24)],
+                          alignment: .leading, spacing: 28) {
+                    ForEach(model.books) { book in
+                        NavigationLink(value: book) { BookCard(book: book, model: model) }
+                            .buttonStyle(.plain).accessibilityIdentifier("book-\(book.id)")
+                    }
+                }
+                if let error = model.errorMessage {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.red).accessibilityIdentifier("libraryError")
+                        Button("Retry") { Task { await model.retry() } }.buttonStyle(.bordered)
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+                }
+                if model.isLoading { ProgressView("Loading books...").frame(maxWidth: .infinity).padding() }
+                if model.canLoadMore {
+                    Button("Load more") { Task { await model.load(append: true) } }
+                        .buttonStyle(.bordered).controlSize(.large).frame(maxWidth: .infinity)
+                        .disabled(model.isLoading).accessibilityIdentifier("loadMoreBooks")
+                }
+                if model.books.isEmpty && !model.isLoading && model.errorMessage == nil {
+                    ContentUnavailableView(model.search.isEmpty ? "Your library is empty" : "No matching books",
+                                           systemImage: "books.vertical",
+                                           description: Text(model.search.isEmpty ? "Books in this library will appear here." : "Try a different title or author."))
+                        .padding(.top, 40)
+                }
+            }.padding(28).frame(maxWidth: 1200, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .background(LibraryStyle.background)
         .accessibilityIdentifier("bookList")
         .scrollDismissesKeyboard(.interactively)
-        .overlay {
-            if model.books.isEmpty && !model.isLoading && model.errorMessage == nil {
-                ContentUnavailableView(model.search.isEmpty ? "Your library is empty" : "No matching books",
-                                       systemImage: "books.vertical")
-            }
-        }
         .refreshable { await model.load() }
     }
 }
 
-/// 会话感知的封面，失败时保留原生占位图，不独立读取登录 Cookie。
-private struct BookCover: View {
-    let bookID: Int
+/// 封面占据主要视觉面积，标题、作者与系列直接来自真实书目。
+private struct BookCard: View {
+    let book: LibraryBook
     @ObservedObject var model: LibraryModel
-    @State private var image: UIImage?
 
-    /// 返回定宽封面，并在书籍标识变化或页面关闭时取消旧图片请求。
+    /// 返回等比例封面卡片，长标题与作者允许随动态字号自然换行。
     var body: some View {
-        Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
-            else { Image(systemName: "book.closed").resizable().scaledToFit().padding(9).foregroundStyle(.secondary) }
-        }
-        .accessibilityHidden(true)
-        .task(id: bookID) {
-            image = nil
-            if let data = await model.cover(id: bookID), !Task.isCancelled { image = UIImage(data: data) }
-        }
+        VStack(alignment: .leading, spacing: 12) {
+            BookCover(book: book, model: model)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(book.title).font(.headline).foregroundStyle(.primary).lineLimit(3)
+                Text(book.authors).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                if let series = book.series, !series.isEmpty {
+                    Text(series).font(.caption).foregroundStyle(LibraryStyle.accent).lineLimit(2)
+                }
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
     }
 }
 
-/// 显示选中书籍的简介、系列和真实格式；目前不添加尚未实现的阅读按钮。
+/// 会话感知的固定比例封面；图片加载失败时展示书名占位，不读取独立 Cookie。
+private struct BookCover: View {
+    let book: LibraryBook
+    @ObservedObject var model: LibraryModel
+    @State private var image: UIImage?
+
+    /// 返回不裁切原图的封面及轻边框；任务随书籍变化取消，缺图时保留有辨识度的占位。
+    var body: some View {
+        Rectangle().fill(LibraryStyle.surface)
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    ZStack {
+                        LinearGradient(colors: [LibraryStyle.accent.opacity(0.18), LibraryStyle.surface],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                        VStack(spacing: 12) {
+                            Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(LibraryStyle.accent)
+                            Text(book.title).font(.system(.headline, design: .serif)).multilineTextAlignment(.center).lineLimit(3)
+                        }.padding(16)
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(LibraryStyle.border, lineWidth: 1) }
+            .shadow(color: .black.opacity(0.25), radius: 12, x: 0, y: 6)
+            .accessibilityHidden(true)
+            .task(id: book.id) {
+                image = nil
+                if let data = await model.cover(id: book.id), !Task.isCancelled { image = UIImage(data: data) }
+            }
+    }
+}
+
+/// 书籍详情以封面、元数据和格式卡片组织，继续使用既有只读服务端接口。
 private struct BookDetailPane: View {
-    let book: LibraryBook?
+    let book: LibraryBook
     @ObservedObject var model: LibraryModel
     @State private var detail: LibraryBookDetail?
     @State private var errorMessage: String?
     @State private var isLoading = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// 返回可滚动详情；窄分屏和大字号时使用纵向布局。
+    /// 返回可滚动详情，宽度不足或辅助功能大字号时将横向书头折叠为纵向。
     var body: some View {
-        Group {
-            if let book {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        BookCover(bookID: book.id, model: model).frame(height: 180).frame(maxWidth: .infinity)
-                        Text(book.title).font(.largeTitle.bold()).accessibilityIdentifier("detailTitle")
-                        Text(book.authors).font(.title3).foregroundStyle(.secondary)
-                        if let series = book.series, !series.isEmpty {
-                            Text("\(series) · \(book.series_index ?? "")")
-                        }
-                        if isLoading { ProgressView("Loading details...") }
-                        if let errorMessage {
-                            Text(errorMessage).foregroundStyle(.red)
-                            Button("Retry") { Task { await load(book) } }
-                        }
-                        if let detail {
-                            if !detail.publishers.isEmpty { Text(detail.publishers.joined(separator: ", ")).foregroundStyle(.secondary) }
-                            Text("Available formats").font(.title2.bold())
-                            VStack(alignment: .leading, spacing: 12) {
-                                ForEach(detail.formats) { format in
-                                    HStack {
-                                        Text(format.name).bold()
-                                        Spacer()
-                                        Text(format.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Size unavailable")
-                                            .foregroundStyle(.secondary)
-                                            .accessibilityIdentifier("formatSize-\(format.name)")
-                                    }
-                                }
-                                if detail.formats.isEmpty { Text("No files available") }
-                            }.accessibilityElement(children: .contain)
-                            if !detail.description.isEmpty {
-                                Text("Description").font(.title2.bold())
-                                Text(detail.description).textSelection(.enabled)
-                            }
-                        }
-                    }.padding(24).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
-                }.accessibilityIdentifier("bookDetail")
-                    .scrollDismissesKeyboard(.interactively)
-            } else { ContentUnavailableView("Select a book", systemImage: "book") }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 28) {
+                        BookCover(book: book, model: model).frame(width: 160)
+                        metadata.frame(minWidth: typeSize.isAccessibilitySize ? 600 : 240, maxWidth: .infinity, alignment: .leading)
+                    }
+                    VStack(alignment: .leading, spacing: 24) {
+                        BookCover(book: book, model: model).frame(width: 150).frame(maxWidth: .infinity)
+                        metadata
+                    }
+                }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+                if isLoading { ProgressView("Loading details...").padding() }
+                if let errorMessage {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(errorMessage, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                        Button("Retry") { Task { await load() } }.buttonStyle(.bordered)
+                    }.padding(24).libraryPanel()
+                }
+                if let detail {
+                    formats(detail)
+                    if !detail.description.isEmpty {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Label("Description", systemImage: "text.alignleft").font(.title3.bold())
+                            Text(detail.description).lineSpacing(6).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }.padding(24).libraryPanel()
+                    }
+                }
+            }.padding(28).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
         }
+        .background(LibraryStyle.background)
+        .accessibilityIdentifier("bookDetail")
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Book details").navigationBarTitleDisplayMode(.inline)
-        .task(id: book?.id) {
+        .task(id: book.id) {
             detail = nil
             errorMessage = nil
-            if let book { await load(book) }
+            await load()
         }
     }
 
-    /// 加载当前选择的详情；旧选择被取消后不得写回状态。
-    /// - Parameter book: 当前展示的书目。
-    private func load(_ book: LibraryBook) async {
+    /// 返回书名、作者与真实元数据，不添加尚未实现的阅读或编辑按钮。
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("IN YOUR LIBRARY").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(LibraryStyle.accent)
+            Text(book.title).font(.system(.largeTitle, design: .serif).weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detailTitle")
+            Text(book.authors).font(.title3).foregroundStyle(.secondary)
+            if let series = book.series, !series.isEmpty {
+                Label("\(series) · \(book.series_index ?? "")", systemImage: "books.vertical")
+                    .font(.subheadline).foregroundStyle(LibraryStyle.accent)
+            }
+            if let detail, !detail.publishers.isEmpty {
+                Label(detail.publishers.joined(separator: ", "), systemImage: "building.2")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// 返回格式与文件大小；宽度不足时上下排列，避免长名称和大小相互挤压。
+    /// - Parameter detail: 当前书籍已验证的详情。
+    /// - Returns: 不提供虚假下载交互的格式卡片。
+    private func formats(_ detail: LibraryBookDetail) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Label("Available formats", systemImage: "doc.on.doc").font(.title3.bold())
+            ForEach(detail.formats) { format in
+                HStack(alignment: .center, spacing: 14) {
+                    Image(systemName: "doc.text").font(.title3).foregroundStyle(LibraryStyle.accent).accessibilityHidden(true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(format.name).font(.headline)
+                            Spacer(minLength: 20)
+                            formatSize(format)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(format.name).font(.headline)
+                            formatSize(format)
+                        }
+                    }
+                }.padding(16).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+            }
+            if detail.formats.isEmpty { Text("No files available").foregroundStyle(.secondary) }
+        }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+    }
+
+    /// 返回独立可访问的格式大小，保留既有 UI 验收标识。
+    /// - Parameter format: 实际文件格式，字节数允许缺失。
+    /// - Returns: 本地化文件大小或明确的缺失提示。
+    private func formatSize(_ format: LibraryFormat) -> some View {
+        Text(format.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Size unavailable")
+            .foregroundStyle(.secondary).accessibilityIdentifier("formatSize-\(format.name)")
+    }
+
+    /// 加载当前书籍详情；取消的请求不得写回状态，失败后保留可重试入口。
+    private func load() async {
         isLoading = true
         errorMessage = nil
         defer { if !Task.isCancelled { isLoading = false } }
