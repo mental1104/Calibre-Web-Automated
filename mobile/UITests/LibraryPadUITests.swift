@@ -207,6 +207,7 @@ final class LibraryPadUITests: XCTestCase {
         app.terminate()
         app = openOfflineLibrary()
         XCTAssertTrue(app.staticTexts["Orbit Atlas"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["chooseOfflineCloudFolder"].exists)
         XCTAssertTrue(app.buttons["openOffline-PDF"].exists)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iPad Offline Library Without Server Login"

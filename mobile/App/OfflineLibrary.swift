@@ -118,6 +118,7 @@ final class OfflineLibraryModel: ObservableObject {
     /// 刷新本机目录，不要求登录或连接书库服务。
     func refresh() {
         local = account.map { Self.store(for: $0).books() } ?? []
+        readCloudRecords()
     }
 
     /// iCloud 登录状态变化时重新定位容器，停止旧容器的查询，避免继续展示旧 Apple ID 的记录。
