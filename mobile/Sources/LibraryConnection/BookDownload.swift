@@ -230,7 +230,7 @@ final class BookDownloadTransfer: NSObject, URLSessionDataDelegate, @unchecked S
     }
 }
 
-/// 每个账号独立的本地下载目录；正式文件仅在完整下载后发布，下载失败不留下成功记录。
+/// 可跨设备传递的离线书目，不保存绝对路径、登录凭据或设备专属状态。
 public struct OfflineBook: Codable, Identifiable, Sendable {
     public let book: LibraryBook
     public let format: String
