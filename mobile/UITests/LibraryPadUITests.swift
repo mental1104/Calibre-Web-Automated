@@ -214,6 +214,11 @@ final class LibraryPadUITests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         app.buttons["openOffline-PDF"].tap()
+        XCTAssertTrue(app.navigationBars["Orbit Atlas"].waitForExistence(timeout: 10))
+        let pages = app.staticTexts["offlinePDFPageCount"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 10))
+        XCTAssertEqual(pages.label, "1 page")
+        XCTAssertTrue(pages.isHittable)
         let preview = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         preview.name = "iPad Offline PDF Preview"
         preview.lifetime = .keepAlways

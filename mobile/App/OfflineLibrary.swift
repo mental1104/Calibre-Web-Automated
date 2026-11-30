@@ -1,7 +1,7 @@
 import SwiftUI
 import LibraryConnection
 import CryptoKit
-import QuickLook
+import PDFKit
 import UniformTypeIdentifiers
 
 /// 管理本机离线书库和 iCloud 副本发现；本机可用状态始终由完整本地文件决定。
@@ -280,7 +280,7 @@ final class OfflineLibraryModel: ObservableObject {
 /// 离线书库围绕书籍呈现本机与云端状态；无需服务端登录即可打开完整本机副本。
 struct OfflineLibraryView: View {
     @ObservedObject var model: OfflineLibraryModel
-    @State private var preview: URL?
+    @State private var preview: OfflineBook?
     @State private var chooseFolder = false
     @Environment(\.dismiss) private var dismiss
 
@@ -301,7 +301,7 @@ struct OfflineLibraryView: View {
                             Label("Available offline · \(record.format)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                             if let file = model.file(record) {
                                 if record.format == "PDF" {
-                                    Button("Open book") { preview = file }.accessibilityIdentifier("openOffline-\(record.format)")
+                                    Button("Open book") { preview = record }.accessibilityIdentifier("openOffline-\(record.format)")
                                 } else {
                                     Text("Export this format to open it in a compatible reader.")
                                         .font(.caption).foregroundStyle(.secondary)
@@ -333,7 +333,9 @@ struct OfflineLibraryView: View {
             .scrollContentBackground(.hidden).background(LibraryStyle.background)
             .navigationTitle("Offline library")
             .toolbar { Button("Done") { dismiss() } }
-            .quickLookPreview($preview)
+            .fullScreenCover(item: $preview) { record in
+                if let file = model.file(record) { OfflinePDFReader(file: file, title: record.book.title) }
+            }
             .fileImporter(isPresented: $chooseFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
                 do {
                     if let folder = try result.get().first { try model.chooseFolder(folder) }
@@ -345,5 +347,70 @@ struct OfflineLibraryView: View {
             .refreshable { model.refresh(); model.didSave() }
         }
         .tint(LibraryStyle.accent).preferredColorScheme(.dark)
+    }
+}
+
+/// 离线 PDF 阅读页直接解析本机副本，提供明确的加载失败状态与可验证的页数。
+private struct OfflinePDFReader: View {
+    @State private var document: PDFDocument?
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+
+    /// 解析选中的本机 PDF，不访问网络或改写原书。
+    /// - Parameters:
+    ///   - file: 已完成离线准备的 PDF 文件。
+    ///   - title: 书目标题，用于阅读导航。
+    init(file: URL, title: String) {
+        _document = State(initialValue: PDFDocument(url: file))
+        self.title = title
+    }
+
+    /// 返回原生 PDF 阅读画布；损坏或加密文件无法解析时保留可返回的错误页面。
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let document, document.pageCount > 0 {
+                    OfflinePDFCanvas(document: document)
+                        .safeAreaInset(edge: .bottom) {
+                            Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity).padding(10).background(LibraryStyle.background)
+                                .accessibilityIdentifier("offlinePDFPageCount")
+                        }
+                } else {
+                    ContentUnavailableView("Could not open PDF", systemImage: "doc.text",
+                                           description: Text("The file may be damaged or password-protected."))
+                }
+            }
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .tint(LibraryStyle.accent).preferredColorScheme(.dark)
+    }
+}
+
+/// 将 PDFKit 的分页、缩放与文字选择能力嵌入 SwiftUI，不将页面转成图片。
+private struct OfflinePDFCanvas: UIViewRepresentable {
+    let document: PDFDocument
+
+    /// 创建自动缩放的连续阅读画布，保留 PDFKit 的正文可访问和选择能力。
+    /// - Parameter context: SwiftUI 提供的当前渲染环境。
+    /// - Returns: 显示当前本机文档的原生 PDFView。
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.document = document
+        view.accessibilityIdentifier = "offlinePDFReader"
+        return view
+    }
+
+    /// 仅在文档对象变化时替换内容，保留普通 SwiftUI 刷新前的缩放和当前位置。
+    /// - Parameters:
+    ///   - view: 当前 PDFView。
+    ///   - context: 当前 SwiftUI 渲染环境。
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document !== document { view.document = document }
     }
 }
