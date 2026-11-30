@@ -179,12 +179,15 @@ final class LibraryPadUITests: XCTestCase {
         first.tap()
         let detail = app.scrollViews["bookDetail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        // 辅助字号默认收起侧栏，避免导航栏占用主要阅读空间。
+        XCTAssertGreaterThan(detail.frame.width, app.windows.firstMatch.frame.width * 0.8)
         let size = app.staticTexts["formatSize-PDF"]
         for _ in 0..<8 {
-            if size.exists && size.isHittable { break }
+            if size.exists && size.isHittable && detail.frame.contains(size.frame) { break }
             detail.swipeUp()
         }
         XCTAssertTrue(size.isHittable)
+        XCTAssertTrue(detail.frame.contains(size.frame))
         XCTAssertEqual(size.label, "4 KB")
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iPad Accessibility Text Details"
