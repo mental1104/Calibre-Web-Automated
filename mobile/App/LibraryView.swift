@@ -26,7 +26,9 @@ struct LibraryView: View {
     /// 返回原生双栏导航，搜索仍复用既有可取消请求，不改变认证与分页协议。
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            sidebar.navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
+            sidebar.navigationSplitViewColumnWidth(min: typeSize.isAccessibilitySize ? 360 : 220,
+                                                  ideal: typeSize.isAccessibilitySize ? 400 : 240,
+                                                  max: typeSize.isAccessibilitySize ? 460 : 280)
         } detail: {
             NavigationStack(path: $path) {
                 bookGrid
@@ -49,6 +51,13 @@ struct LibraryView: View {
             .toolbarBackground(.visible, for: .navigationBar)
         }
         .navigationSplitViewStyle(.balanced)
+        .onAppear {
+            // 最大字号优先给书目和详情完整宽度；仍可通过系统侧栏按钮访问账号与导航。
+            if typeSize.isAccessibilitySize { columnVisibility = .detailOnly }
+        }
+        .onChange(of: typeSize) { _, size in
+            columnVisibility = size.isAccessibilitySize ? .detailOnly : .all
+        }
         .task(id: model.search) {
             do {
                 if !model.search.isEmpty { try await Task.sleep(for: .milliseconds(350)) }

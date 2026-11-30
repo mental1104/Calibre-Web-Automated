@@ -74,11 +74,12 @@ struct LoginView: View {
             Button(action: startSignIn) {
                 HStack(spacing: 10) {
                     Spacer(minLength: 0)
-                    if model.isSigningIn { ProgressView().tint(.black) }
+                    if model.isSigningIn { ProgressView().tint(LibraryStyle.accent) }
                     Text(model.isSigningIn ? "Signing in..." : "Sign in").bold()
                     Image(systemName: "arrow.right").accessibilityHidden(true)
                     Spacer(minLength: 0)
-                }.padding(.vertical, 10).foregroundStyle(.black)
+                }.padding(.vertical, 10)
+                    .foregroundStyle(model.canSignIn ? Color.black : Color.white.opacity(0.65))
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 12))
             .disabled(!model.canSignIn).accessibilityIdentifier("signInButton")
@@ -91,7 +92,8 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Server address", systemImage: "server.rack").font(.subheadline.weight(.medium))
-                TextField("https://books.example.com", text: $model.address)
+                TextField("Server address", text: $model.address,
+                          prompt: Text(verbatim: "https://books.example.com").foregroundColor(.secondary))
                     .keyboardType(.URL).textContentType(.URL).accessibilityIdentifier("serverAddress")
                     .padding(12).background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }

@@ -25,6 +25,8 @@ struct LibraryBrand: View {
                     .foregroundStyle(LibraryStyle.accent)
             }
         }
+        // 品牌属于装饰标识，限制其最大字号，防止固定宽度侧栏将名称逐字折断。
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
