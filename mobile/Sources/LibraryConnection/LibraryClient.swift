@@ -4,10 +4,21 @@ import FoundationNetworking
 #endif
 
 /// 登录成功后展示的书库摘要；不包含密码或 Cookie。
-public struct LibraryAccount: Equatable {
+public struct LibraryAccount: Equatable, Sendable {
     public let server: URL
     public let username: String
     public let bookCount: Int
+
+    /// 构造不含凭据的书库身份，离线模式可恢复最近连接的服务器与用户名。
+    /// - Parameters:
+    ///   - server: 已校验的书库地址。
+    ///   - username: 账号名称。
+    ///   - bookCount: 最近已知的可见书籍数量，离线未知时为零。
+    public init(server: URL, username: String, bookCount: Int) {
+        self.server = server
+        self.username = username
+        self.bookCount = bookCount
+    }
 }
 
 /// 登录适配层的稳定错误，供界面展示；不包含服务端原始正文或凭据。

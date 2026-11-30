@@ -1,7 +1,7 @@
 import Foundation
 
 /// 客户端书目摘要；字段由现有网页列表适配，不暴露数据库路径。
-public struct LibraryBook: Decodable, Identifiable, Hashable {
+public struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     public let id: Int
     public let uuid: String
     public let title: String

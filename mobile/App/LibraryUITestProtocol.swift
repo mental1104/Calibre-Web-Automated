@@ -16,6 +16,10 @@ final class LibraryUITestProtocol: URLProtocol {
     /// 根据真实端点路径返回确定性书目；expire 搜索模拟会话过期。
     override func startLoading() {
         guard let url = request.url else { return }
+        if ProcessInfo.processInfo.arguments.contains("--ui-offline-only") {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let path = url.path
         if path == "/login" {
             if request.httpMethod == "POST" {
@@ -42,7 +46,7 @@ final class LibraryUITestProtocol: URLProtocol {
                 return
             }
             let pdf = path.hasSuffix("/pdf")
-            let prefix = pdf ? Data("%PDF-1.7\n".utf8) : Data([0x50, 0x4b, 0x03, 0x04])
+            let prefix = pdf ? Self.pdfDocument() : Data([0x50, 0x4b, 0x03, 0x04])
             let data = prefix + Data(repeating: 0x20, count: (pdf ? 4096 : 2048) - prefix.count)
             deliver(url: url, data: data, type: pdf ? "application/pdf" : "application/epub+zip", status: 200,
                     headers: ["Content-Disposition": "attachment; filename=book.\(pdf ? "pdf" : "epub")", "Content-Length": String(data.count)])
@@ -83,6 +87,26 @@ final class LibraryUITestProtocol: URLProtocol {
     }
     /// 同步响应无后台任务需要停止。
     override func stopLoading() {}
+
+    /// 生成带正确交叉引用偏移的单页 PDF，供真实系统离线预览，不用伪文件头代替阅读验收。
+    /// - Returns: 包含 Orbit Atlas 文字的可打开 PDF，剩余空白由响应层补齐。
+    private static func pdfDocument() -> Data {
+        let stream = "BT /F1 24 Tf 72 720 Td (Orbit Atlas) Tj ET"
+        let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+                       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Length \(stream.utf8.count) >>\nstream\n\(stream)\nendstream"]
+        var text = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(text.utf8.count)
+            text += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let xref = text.utf8.count
+        text += "xref\n0 6\n0000000000 65535 f \n"
+        for offset in offsets { text += String(format: "%010d 00000 n \n", offset) }
+        text += "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        return Data(text.utf8)
+    }
 
     /// 绘制虚构书籍的确定性封面，让截图检查真实图片的比例与排版，不依赖外部素材。
     /// - Parameter id: 测试书目编号，用于选择颜色、书名和作者。

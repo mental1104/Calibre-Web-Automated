@@ -1,7 +1,6 @@
 import Foundation
 import Combine
 import LibraryConnection
-import CryptoKit
 
 /// 一个书籍格式的本地下载状态；已下载文件仍由私有存储目录管理。
 enum BookDownloadState {
@@ -22,6 +21,7 @@ final class LibraryModel: ObservableObject {
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var downloadIDs: [String: UUID] = [:]
     private let downloadStore: BookDownloadStore
+    private let offline: OfflineLibraryModel
     private let client: LibraryClient
     private let onExpired: () -> Void
     private var generation = 0
@@ -35,14 +35,13 @@ final class LibraryModel: ObservableObject {
     /// - Parameters:
     ///   - client: 登录成功且由根视图持有的客户端。
     ///   - account: 服务端地址及用户名，用于隔离不同账号的本地下载。
+    ///   - offline: 负责本机离线目录与 iCloud 副本的状态对象。
     ///   - onExpired: 认证失效时在主线程调用，清理账号并返回登录页。
-    init(client: LibraryClient, account: LibraryAccount, onExpired: @escaping () -> Void) {
+    init(client: LibraryClient, account: LibraryAccount, offline: OfflineLibraryModel, onExpired: @escaping () -> Void) {
         self.client = client
         self.onExpired = onExpired
-        let identity = account.server.absoluteString + "\n" + account.username
-        let key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        downloadStore = BookDownloadStore(directory: root.appendingPathComponent("Downloads").appendingPathComponent(key))
+        self.offline = offline
+        downloadStore = OfflineLibraryModel.store(for: account)
         covers.countLimit = 128
         covers.totalCostLimit = 32 * 1024 * 1024
     }
@@ -126,7 +125,12 @@ final class LibraryModel: ObservableObject {
     /// - Returns: 任务、错误或持久文件状态。
     func downloadState(book: LibraryBook, format: String) -> BookDownloadState {
         let key = book.uuid + ":" + format.uppercased()
-        if let state = downloads[key] { return state }
+        if let state = downloads[key] {
+            if case .saved = state {
+                return downloadStore.file(for: book, format: format).map(BookDownloadState.saved) ?? .available
+            }
+            return state
+        }
         if let file = downloadStore.file(for: book, format: format) { return .saved(file) }
         return .available
     }
@@ -156,6 +160,7 @@ final class LibraryModel: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 try Task.checkCancellation()
                 downloads[key] = .saved(try downloadStore.save(temporary, book: book, format: format.name))
+                offline.didSave()
             } catch {
                 if Task.isCancelled || (error as? URLError)?.code == .cancelled { downloads[key] = .available }
                 else {
@@ -183,6 +188,7 @@ final class LibraryModel: ObservableObject {
         do {
             try downloadStore.remove(book: book, format: format)
             downloads[key] = .available
+            offline.refresh()
         } catch { downloads[key] = .failed("Could not remove the local file. Please try again.") }
     }
 

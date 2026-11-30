@@ -195,7 +195,7 @@ final class LibraryPadUITests: XCTestCase {
         add(image)
     }
 
-    /// 下载后重启应用并重新登录，仍能找到文件；移除仅清理本地下载。
+    /// 准备后重启并阻断网络，无需登录即可在离线书库找到和打开 PDF；移除只影响本机。
     func testDownloadPersistsAfterRelaunchAndCanBeRemoved() {
         var app = signInToFixture()
         openFirstBook(app)
@@ -205,18 +205,22 @@ final class LibraryPadUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["downloaded-PDF"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["shareDownload-PDF"].exists)
         app.terminate()
-        app = signInToFixture()
-        openFirstBook(app)
-        let remove = app.buttons["removeDownload-PDF"]
-        reveal(remove, in: app.scrollViews["bookDetail"])
-        XCTAssertTrue(app.descendants(matching: .any)["downloaded-PDF"].firstMatch.exists)
+        app = openOfflineLibrary()
+        XCTAssertTrue(app.staticTexts["Orbit Atlas"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["openOffline-PDF"].exists)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        image.name = "iPad Downloaded PDF"
+        image.name = "iPad Offline Library Without Server Login"
         image.lifetime = .keepAlways
         add(image)
-        remove.tap()
-        XCTAssertTrue(app.buttons["download-PDF"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.descendants(matching: .any)["downloaded-PDF"].firstMatch.exists)
+        app.buttons["openOffline-PDF"].tap()
+        let preview = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        preview.name = "iPad Offline PDF Preview"
+        preview.lifetime = .keepAlways
+        add(preview)
+        app.terminate()
+        app = openOfflineLibrary()
+        app.buttons["removeOffline-PDF"].tap()
+        XCTAssertTrue(app.staticTexts["No books prepared for offline access yet."].waitForExistence(timeout: 10))
     }
 
     /// 无下载权限时显示明确错误与重试入口，不显示已下载或文件分享。
@@ -241,6 +245,19 @@ final class LibraryPadUITests: XCTestCase {
         XCTAssertTrue(book.waitForExistence(timeout: 10))
         book.tap()
         XCTAssertTrue(app.staticTexts["detailTitle"].waitForExistence(timeout: 10))
+    }
+
+    /// 启动禁止联网的场景，直接从未登录页面进入离线书库。
+    /// - Returns: 已打开离线书库的应用，不提交服务器凭据。
+    private func openOfflineLibrary() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-library-fixture", "--ui-offline-only"]
+        app.launch()
+        let offline = app.buttons["openOfflineLibrary"]
+        XCTAssertTrue(offline.waitForExistence(timeout: 10))
+        offline.tap()
+        XCTAssertTrue(app.navigationBars["Offline library"].waitForExistence(timeout: 10))
+        return app
     }
 
     /// 将目标操作滚动到详情可交互区域，避免依赖固定屏幕高度。

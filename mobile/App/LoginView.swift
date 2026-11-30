@@ -3,17 +3,21 @@ import SwiftUI
 /// 根视图持有会话；未连接时展示品牌登录页，认证失效后回到同一入口。
 struct LoginView: View {
     @StateObject private var model = LoginModel()
+    @StateObject private var offline = OfflineLibraryModel()
+    @State private var showOffline = false
     @State private var loginTask: Task<Void, Never>?
 
     /// 返回统一深色主题，沿用 Web caliBlur 外观，同时保留原生输入和导航行为。
     var body: some View {
         Group {
             if let account = model.account, let client = model.client {
-                LibraryView(client: client, account: account, onDisconnect: model.disconnect, onExpired: model.sessionExpired)
+                LibraryView(client: client, account: account, offline: offline, onDisconnect: model.disconnect, onExpired: model.sessionExpired)
             } else { loginForm }
         }
         .tint(LibraryStyle.accent)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showOffline) { OfflineLibraryView(model: offline) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange)) { _ in offline.reconnectCloud() }
         .onDisappear { loginTask?.cancel() }
     }
 
@@ -83,6 +87,8 @@ struct LoginView: View {
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 12))
             .disabled(!model.canSignIn).accessibilityIdentifier("signInButton")
+            Button("Offline library", systemImage: "books.vertical") { showOffline = true }
+                .frame(maxWidth: .infinity).accessibilityIdentifier("openOfflineLibrary")
         }
         .padding(28).libraryPanel()
     }

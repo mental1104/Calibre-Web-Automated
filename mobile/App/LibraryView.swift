@@ -7,6 +7,8 @@ struct LibraryView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var compactColumn: NavigationSplitViewColumn = .detail
     @State private var path: [LibraryBook] = []
+    @State private var showOffline = false
+    @ObservedObject var offline: OfflineLibraryModel
     @Environment(\.dynamicTypeSize) private var typeSize
     let account: LibraryAccount
     let onDisconnect: () -> Void
@@ -15,10 +17,12 @@ struct LibraryView: View {
     /// - Parameters:
     ///   - client: 已认证的客户端。
     ///   - account: 当前书库与账号摘要。
+    ///   - offline: 当前设备的离线书目和 iCloud 状态。
     ///   - onDisconnect: 用户断开时清理根会话。
     ///   - onExpired: 会话失效时返回登录页并显示原因。
-    init(client: LibraryClient, account: LibraryAccount, onDisconnect: @escaping () -> Void, onExpired: @escaping () -> Void) {
-        _model = StateObject(wrappedValue: LibraryModel(client: client, account: account, onExpired: onExpired))
+    init(client: LibraryClient, account: LibraryAccount, offline: OfflineLibraryModel, onDisconnect: @escaping () -> Void, onExpired: @escaping () -> Void) {
+        _model = StateObject(wrappedValue: LibraryModel(client: client, account: account, offline: offline, onExpired: onExpired))
+        self.offline = offline
         self.account = account
         self.onDisconnect = onDisconnect
     }
@@ -41,6 +45,7 @@ struct LibraryView: View {
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
+                                Button("Offline library") { showOffline = true }
                                 Button("Disconnect", role: .destructive, action: onDisconnect)
                                     .accessibilityIdentifier("disconnectLibrary")
                             } label: { Label("Account", systemImage: "person.crop.circle") }
@@ -51,7 +56,9 @@ struct LibraryView: View {
             .toolbarBackground(.visible, for: .navigationBar)
         }
         .navigationSplitViewStyle(.balanced)
+        .sheet(isPresented: $showOffline) { OfflineLibraryView(model: offline) }
         .onAppear {
+            offline.connect(account)
             // 最大字号优先给书目和详情完整宽度；仍可通过系统侧栏按钮访问账号与导航。
             if typeSize.isAccessibilitySize { columnVisibility = .detailOnly }
         }
@@ -84,6 +91,8 @@ struct LibraryView: View {
                             .foregroundStyle(LibraryStyle.accent)
                             .background(LibraryStyle.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
+                    Button("Offline library", systemImage: "arrow.down.circle") { showOffline = true }
+                        .padding(14).accessibilityIdentifier("openOfflineLibrary")
                 }
             }.padding(20)
         }
@@ -318,31 +327,31 @@ private struct BookDetailPane: View {
     private func downloadControls(_ format: LibraryFormat) -> some View {
         switch model.downloadState(book: book, format: format.name) {
         case .available:
-            Button("Download", systemImage: "arrow.down.circle") { model.download(book: book, format: format) }
+            Button("Make available offline", systemImage: "arrow.down.circle") { model.download(book: book, format: format) }
                 .buttonStyle(.bordered).accessibilityIdentifier("download-\(format.name)")
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: 10) {
                 if let expected = progress.expected, expected > 0 {
                     ProgressView(value: min(Double(progress.received) / Double(expected), 1))
                 } else { ProgressView() }
-                Text("Downloaded \(ByteCountFormatter.string(fromByteCount: progress.received, countStyle: .file))")
+                Text("Preparing offline access · \(ByteCountFormatter.string(fromByteCount: progress.received, countStyle: .file))")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Cancel download") { model.cancelDownload(book: book, format: format.name) }
+                Button("Cancel") { model.cancelDownload(book: book, format: format.name) }
                     .accessibilityIdentifier("cancelDownload-\(format.name)")
             }
         case .saved(let file):
             VStack(alignment: .leading, spacing: 12) {
-                Label("Downloaded", systemImage: "checkmark.circle.fill")
+                Label("Available offline", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).accessibilityIdentifier("downloaded-\(format.name)")
-                ShareLink(item: file) { Label("Share file", systemImage: "square.and.arrow.up") }
+                ShareLink(item: file) { Label("Export file", systemImage: "square.and.arrow.up") }
                     .accessibilityIdentifier("shareDownload-\(format.name)")
-                Button("Remove download", role: .destructive) { model.removeDownload(book: book, format: format.name) }
+                Button("Remove from this iPad", role: .destructive) { model.removeDownload(book: book, format: format.name) }
                     .accessibilityIdentifier("removeDownload-\(format.name)")
             }
         case .failed(let message):
             VStack(alignment: .leading, spacing: 10) {
                 Text(message).font(.subheadline).foregroundStyle(.red).accessibilityIdentifier("downloadError-\(format.name)")
-                Button("Retry download") { model.download(book: book, format: format) }
+                Button("Retry offline preparation") { model.download(book: book, format: format) }
                     .buttonStyle(.bordered).accessibilityIdentifier("download-\(format.name)")
             }
         }

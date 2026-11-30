@@ -120,9 +120,47 @@ final class BookDownloadTests: XCTestCase {
         let saved = try store.save(staged, book: book, format: "PDF")
         XCTAssertEqual(try Data(contentsOf: saved), DownloadProtocol.bytes)
         XCTAssertEqual(BookDownloadStore(directory: folder).file(for: book, format: "pdf"), saved)
+        XCTAssertEqual(BookDownloadStore(directory: folder).books().first?.book.title, "Orbit Atlas")
         XCTAssertNil(BookDownloadStore(directory: root.appendingPathComponent("account-two")).file(for: book, format: "PDF"))
         try store.remove(book: book, format: "PDF")
         XCTAssertNil(store.file(for: book, format: "PDF"))
+        XCTAssertTrue(store.books().isEmpty)
+    }
+
+    /// 共享副本导入本机后独立保留，云端原件删除不改变本机离线可用状态。
+    func testCloudCopyBecomesIndependentOfflineFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("cloud.pdf")
+        try DownloadProtocol.bytes.write(to: source)
+        let book = try book()
+        let cloud = BookDownloadStore(directory: root.appendingPathComponent("cloud"))
+        let shared = try cloud.save(source, book: book, format: "PDF")
+        let record = try XCTUnwrap(cloud.books().first)
+        let local = BookDownloadStore(directory: root.appendingPathComponent("device"))
+        let saved = try local.importFile(shared, record: record)
+        try cloud.remove(book: book, format: "PDF")
+        XCTAssertEqual(try Data(contentsOf: saved), DownloadProtocol.bytes)
+        XCTAssertEqual(local.books().count, 1)
+        try local.remove(book: book, format: "PDF")
+        XCTAssertTrue(local.books().isEmpty)
+    }
+
+    /// 云端声明的长度与实际文件不符时，不能将副本标为本机离线可用。
+    func testIncompleteCloudCopyNeverBecomesOffline() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("cloud.pdf")
+        try DownloadProtocol.bytes.write(to: source)
+        let cloud = BookDownloadStore(directory: root.appendingPathComponent("cloud"))
+        let shared = try cloud.save(source, book: book(), format: "PDF")
+        let record = try XCTUnwrap(cloud.books().first)
+        try Data("%PDF-1.7\n".utf8).write(to: shared)
+        let local = BookDownloadStore(directory: root.appendingPathComponent("device"))
+        XCTAssertThrowsError(try local.importFile(shared, record: record))
+        XCTAssertTrue(local.books().isEmpty)
     }
 }
 

@@ -231,6 +231,14 @@ final class BookDownloadTransfer: NSObject, URLSessionDataDelegate, @unchecked S
 }
 
 /// 每个账号独立的本地下载目录；正式文件仅在完整下载后发布，下载失败不留下成功记录。
+public struct OfflineBook: Codable, Identifiable, Sendable {
+    public let book: LibraryBook
+    public let format: String
+    public let bytes: Int64
+    public var id: String { book.uuid + ":" + format }
+}
+
+/// 每个账号独立的本地下载目录，同时保留离线书目，离线入口无需重新访问服务端。
 public struct BookDownloadStore {
     private let directory: URL
 
@@ -262,6 +270,14 @@ public struct BookDownloadStore {
         if let existing = file(for: book, format: format) { return existing }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: temporary, to: url)
+        do {
+            let bytes = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
+            let record = OfflineBook(book: book, format: try BookDownloadValidation.format(format), bytes: Int64(bytes))
+            try JSONEncoder().encode(record).write(to: url.appendingPathExtension("json"), options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
         return url
     }
 
@@ -271,7 +287,52 @@ public struct BookDownloadStore {
     ///   - format: 需要移除的本地格式。
     /// - Throws: 文件存在但无法删除时抛出文件系统错误。
     public func remove(book: LibraryBook, format: String) throws {
-        if let url = file(for: book, format: format) { try FileManager.default.removeItem(at: url) }
+        if let url = file(for: book, format: format) {
+            try FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: url.appendingPathExtension("json"))
+        }
+    }
+
+    /// 读取当前账号可实际打开的离线书目，缺文件或损坏的记录不作为离线成果展示。
+    /// - Returns: 按书名排序的本机完整书籍，不触发网络。
+    public func books() -> [OfflineBook] {
+        guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else { return [] }
+        return files.compactMap { item -> OfflineBook? in
+            guard let url = item as? URL, url.pathExtension == "json",
+                  let record = try? Self.record(at: url),
+                  let local = file(for: record.book, format: record.format),
+                  (try? local.resourceValues(forKeys: [.fileSizeKey]).fileSize) == Int(record.bytes) else { return nil }
+            return record
+        }.sorted { $0.book.title.localizedStandardCompare($1.book.title) == .orderedAscending }
+    }
+
+    /// 读取可移植的离线元数据，拒绝无效书籍、格式及空文件声明。
+    /// - Parameter url: 本地或已经取回的 iCloud 元数据文件。
+    /// - Returns: 不包含绝对路径和凭据的离线书目。
+    /// - Throws: 解码或元数据校验错误。
+    public static func record(at url: URL) throws -> OfflineBook {
+        let record = try JSONDecoder().decode(OfflineBook.self, from: Data(contentsOf: url))
+        guard record.bytes > 0, UUID(uuidString: record.book.uuid) != nil,
+              (try? BookDownloadValidation.format(record.format)) == record.format else { throw BookDownloadError.invalidFile }
+        return record
+    }
+
+    /// 将已取回的云端副本复制到本机固定目录，验证长度和文件头后才建立离线记录。
+    /// - Parameters:
+    ///   - source: 已完成 iCloud 下载的源文件。
+    ///   - record: 云端元数据。
+    /// - Returns: 可独立于 iCloud 驻留策略保留的本机文件。
+    /// - Throws: 复制、校验或持久化错误。
+    public func importFile(_ source: URL, record: OfflineBook) throws -> URL {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try FileManager.default.copyItem(at: source, to: temporary)
+        let handle = try FileHandle(forReadingFrom: temporary)
+        defer { try? handle.close() }
+        let prefix = try handle.read(upToCount: 1024) ?? Data()
+        let size = Int64((try temporary.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
+        try BookDownloadValidation.file(prefix: prefix, received: size, expected: record.bytes, format: record.format)
+        return try save(temporary, book: record.book, format: record.format)
     }
 
     /// 构造只由 UUID 与校验后格式组成的固定路径，不采信服务器文件名或目录。
