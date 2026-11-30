@@ -247,8 +247,9 @@ final class OfflineLibraryModel: ObservableObject {
         let query = NSMetadataQuery()
         guard let root = cloudRoot else { return }
         // 只搜索用户明确授权的目录，不要求访问应用专属的 iCloud 容器。
-        query.searchScopes = [root]
-        query.predicate = NSPredicate(format: "%K ENDSWITH %@", NSMetadataItemFSNameKey, ".json")
+        query.searchScopes = [root, NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope]
+        query.predicate = NSPredicate(format: "%K BEGINSWITH %@ AND %K ENDSWITH %@",
+                                      NSMetadataItemPathKey, root.path + "/", NSMetadataItemFSNameKey, ".json")
         self.query = query
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering, Notification.Name.NSMetadataQueryDidUpdate] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
@@ -299,7 +300,12 @@ struct OfflineLibraryView: View {
                             Text(record.book.authors).foregroundStyle(.secondary)
                             Label("Available offline · \(record.format)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                             if let file = model.file(record) {
-                                Button("Open book") { preview = file }.accessibilityIdentifier("openOffline-\(record.format)")
+                                if record.format == "PDF" {
+                                    Button("Open book") { preview = file }.accessibilityIdentifier("openOffline-\(record.format)")
+                                } else {
+                                    Text("Export this format to open it in a compatible reader.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                                 ShareLink("Export file", item: file)
                             }
                             Button("Remove from this iPad", role: .destructive) { model.remove(record) }
