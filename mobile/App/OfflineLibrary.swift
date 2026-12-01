@@ -366,6 +366,8 @@ struct PDFReadingFile: Identifiable {
 struct LibraryPDFReader: View {
     @State private var document: PDFDocument?
     @StateObject private var reading: PDFReadingController
+    @StateObject private var navigation: PDFNavigationModel
+    @State private var showNavigation = false
     @State private var showPageJump = false
     @State private var pageEntry = ""
     private var currentPage: Int { reading.currentPage }
@@ -381,6 +383,7 @@ struct LibraryPDFReader: View {
         let document = annotationModel?.document ?? PDFDocument(url: file)
         _document = State(initialValue: document)
         _reading = StateObject(wrappedValue: readingController ?? PDFReadingController())
+        _navigation = StateObject(wrappedValue: PDFNavigationModel(document: document ?? PDFDocument(), file: file))
         _handwriting = StateObject(wrappedValue: annotationModel ?? PDFHandwritingModel(document: document ?? PDFDocument(), file: file, context: annotationContext))
         self.annotationContext = annotationContext
         self.title = title
@@ -409,8 +412,13 @@ struct LibraryPDFReader: View {
                                         }
                                         if handwriting.hasConflicts { Button("Resolve handwriting conflict") { resolveConflict = true } }
                                         HStack {
-                                            Text(handwriting.editing ? "Apple Pencil · switch to Read to browse" : (reading.layout == .continuous ? "Scroll to read" : "Swipe to turn pages"))
-                                                .font(.caption).foregroundStyle(.secondary)
+                                            if let page = reading.returnPage, !handwriting.editing {
+                                                Button("Back to page \(page)",systemImage:"arrow.uturn.backward") { reading.returnToPreviousPosition() }
+                                                    .font(.caption).accessibilityIdentifier("pdfReturnToPosition")
+                                            } else {
+                                                Text(handwriting.editing ? "Apple Pencil · switch to Read to browse" : (reading.layout == .continuous ? "Scroll to read" : "Swipe to turn pages"))
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
                                             Spacer()
                                             Button {
                                                 pageEntry = String(currentPage); showPageJump = true
@@ -433,7 +441,9 @@ struct LibraryPDFReader: View {
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Contents and pages",systemImage:"list.bullet.rectangle") { navigation.tab = .contents; showNavigation = true }
+                        .disabled(!reading.prepared).accessibilityIdentifier("pdfNavigation")
                     if annotationContext != nil {
                         Button(handwriting.editing ? "Read" : "Annotate", systemImage: handwriting.editing ? "book" : "pencil.tip") {
                             handwriting.flush(); reading.controlsVisible = true; handwriting.editing.toggle()
@@ -441,6 +451,8 @@ struct LibraryPDFReader: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Search PDF",systemImage:"magnifyingglass") { navigation.tab = .search; showNavigation = true }
+                        .disabled(!reading.prepared).accessibilityIdentifier("pdfSearch")
                     if annotationContext != nil {
                         Button("Sync", systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize() } }
                             .disabled(!handwriting.canSync).accessibilityIdentifier("syncHandwriting")
@@ -454,6 +466,7 @@ struct LibraryPDFReader: View {
                             Text("Fit width").tag(PDFReadingFit.width)
                             Text("Fit page").tag(PDFReadingFit.page)
                         }
+                        Button(navigation.isBookmarked(currentPage-1) ? "Remove bookmark" : "Bookmark this page",systemImage:navigation.isBookmarked(currentPage-1) ? "bookmark.fill" : "bookmark") { navigation.toggleBookmark() }
                         Button("Go to page", systemImage: "number") { pageEntry = String(currentPage); showPageJump = true }
                         Button("Hide controls", systemImage: "arrow.up.left.and.arrow.down.right") { reading.controlsVisible = false }
                             .disabled(handwriting.editing)
@@ -466,10 +479,16 @@ struct LibraryPDFReader: View {
             .statusBarHidden(!reading.controlsVisible)
             .task {
                 await reading.prepare(file: handwriting.file, context: annotationContext, pageCount: document?.pageCount ?? 0)
+                navigation.prepare(reading)
                 await handwriting.start()
             }
-            .onDisappear { reading.persist(); handwriting.flush() }
+            .onDisappear { navigation.cancelSearch(); reading.persist(); handwriting.flush() }
             .onChange(of: scenePhase) { _, phase in if phase != .active { reading.persist(); handwriting.flush() } }
+            .sheet(isPresented:$showNavigation) {
+                PDFNavigationPanel(model:navigation,reading:reading) {
+                    handwriting.flush(); handwriting.editing = false; reading.controlsVisible = true
+                }
+            }
             .sheet(isPresented: $showPageJump) {
                 NavigationStack {
                     Form {

@@ -10,6 +10,8 @@ final class PDFReadingController: ObservableObject {
     @Published var layout: PDFReadingLayout = .continuous
     @Published var fit: PDFReadingFit = .width
     @Published var controlsVisible = true
+    @Published private(set) var returnPage: Int?
+    private var history = PDFReadingHistory()
     weak var view: ReadingPDFView?
     private(set) var identity = ""
     private(set) var restoredLocation: PDFReadingLocation?
@@ -38,7 +40,25 @@ final class PDFReadingController: ObservableObject {
         let state = PDFReadingState(location: location, layout: layout, fit: fit)
         if state != lastSaved { store.save(state, identity: identity, pageCount: pageCount); lastSaved = state }
     }
-    func jump(_ page: Int) { view?.jump(to: page - 1) }
+    func rememberCurrentPosition(destination: PDFReadingLocation? = nil) {
+        guard let view, !view.isRestoring, let location = view.snapshot() else { return }
+        history.remember(location,destination:destination); returnPage = history.locations.last.map { $0.page+1 }
+    }
+    func jump(_ page: Int) {
+        guard let view, let document = view.document, document.pageCount > 0, (1...document.pageCount).contains(page) else { return }
+        rememberCurrentPosition(); view.highlightedSelections = nil; view.jump(to:page-1)
+    }
+    func navigate(to location: PDFReadingLocation, highlight: PDFSelection? = nil) {
+        guard let view, let document = view.document, location.isValid(pageCount:document.pageCount) else { return }
+        rememberCurrentPosition(destination:location)
+        view.highlightedSelections = highlight.map { [$0] }
+        view.restoreAfterDocumentChange(location)
+    }
+    func returnToPreviousPosition() {
+        guard let location = history.pop() else { return }
+        returnPage = history.locations.last.map { $0.page+1 }
+        view?.highlightedSelections = nil; view?.restoreAfterDocumentChange(location)
+    }
     func toggleControls() { controlsVisible.toggle() }
 }
 
@@ -136,6 +156,10 @@ final class ReadingPDFView: PDFView {
         autoScales = false
         minScaleFactor = min(0.1, scale); maxScaleFactor = max(8, scale*4)
         scaleFactor = scale
+    }
+    override func go(to destination: PDFDestination) {
+        if !reflowing { reading?.rememberCurrentPosition(); highlightedSelections = nil }
+        super.go(to:destination)
     }
     func jump(to index: Int) {
         guard let page = document?.page(at: index) else { return }

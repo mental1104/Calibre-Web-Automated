@@ -144,7 +144,12 @@ final class LoginModel: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("--ui-library-fixture"), args.contains("--ui-remember-login") else { return }
         var checks: [String: Bool] = [:]
-        if args.contains("--ui-reading-check") {
+        if args.contains("--ui-navigation-check") {
+            checks = await PDFNavigationDeviceCheck.run()
+            if args.contains("--ui-reading-check") { checks.merge(await PDFReadingDeviceCheck.run()) { _,new in new } }
+            if args.contains("--ui-annotation-check") { checks.merge(await HandwritingDeviceCheck.run()) { _,new in new } }
+            if args.contains("--ui-pdf-reader-check") { checks.merge(await PDFReaderDeviceCheck.run()) { _,new in new } }
+        } else if args.contains("--ui-reading-check") {
             checks = await PDFReadingDeviceCheck.run()
             if args.contains("--ui-annotation-check") { checks.merge(await HandwritingDeviceCheck.run()) { _, new in new } }
             if args.contains("--ui-pdf-reader-check") { checks.merge(await PDFReaderDeviceCheck.run()) { _, new in new } }
