@@ -249,12 +249,26 @@ final class LibraryPadUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 15))
         reveal(read, in: detail)
         read.tap()
-        let page = app.staticTexts["pdfCurrentPage"]
+        let page = app.buttons["pdfCurrentPage"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         func expectPage(_ value: String) {
-            let predicate = NSPredicate(format: "label == %@", value)
+            let predicate = NSPredicate(format: "value == %@", value.replacingOccurrences(of: " / ", with: " of "))
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: page)], timeout: 10), .completed)
         }
+        app.buttons["pdfReadingSettings"].tap()
+        if !app.buttons["Swipe pages"].exists { app.buttons["Reading direction"].tap() }
+        app.buttons["Swipe pages"].tap()
+        app.buttons["pdfReadingSettings"].tap()
+        if !app.buttons["Fit page"].exists { app.buttons["Page sizing"].tap() }
+        app.buttons["Fit page"].tap()
+        // Progress intentionally survives reopening; use the page-jump control to start this test.
+        page.tap()
+        let entry = app.textFields["pdfPageEntry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        if let value = entry.value as? String { entry.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count)) }
+        entry.typeText("1")
+        app.buttons["Go"].tap()
         expectPage("1 / 3")
         let canvas = app.descendants(matching: .any)["offlinePDFReader"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
@@ -298,9 +312,9 @@ final class LibraryPadUITests: XCTestCase {
         add(image)
         app.buttons["openOffline-PDF"].tap()
         XCTAssertTrue(app.navigationBars["Orbit Atlas"].waitForExistence(timeout: 10))
-        let pages = app.staticTexts["offlinePDFPageCount"]
+        let pages = app.buttons["pdfCurrentPage"]
         XCTAssertTrue(pages.waitForExistence(timeout: 10))
-        XCTAssertEqual(pages.label, "1 page")
+        XCTAssertEqual(pages.value as? String, "1 of 1")
         XCTAssertTrue(pages.isHittable)
         let preview = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         preview.name = "iPad Offline PDF Preview"

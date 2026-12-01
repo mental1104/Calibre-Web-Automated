@@ -118,6 +118,7 @@ final class PDFHandwritingModel: ObservableObject {
     private var directory: URL?
     private var records: [Int: LocalHandwriting] = [:]
     private var drawings: [Int: PKDrawing] = [:]
+    private var persistedDrawings: [Int: PKDrawing] = [:]
     private var saves: [Int: Task<Void, Never>] = [:]
     private var conflicts: [Int: Int] = [:]
     private var damaged = Set<Int>()
@@ -163,6 +164,7 @@ final class PDFHandwritingModel: ObservableObject {
                     guard record.geometry == geometry(page) else { throw PDFAnnotationError.invalidResponse }
                     records[page] = record
                     drawings[page] = record.drawing.isEmpty ? PKDrawing() : try PKDrawing(data: record.drawing)
+                    persistedDrawings[page] = drawings[page]
                 } catch { damaged.insert(page) }
             }
             ready = true; generation += 1
@@ -173,7 +175,7 @@ final class PDFHandwritingModel: ObservableObject {
     func drawing(_ page: Int) -> PKDrawing { drawings[page] ?? PKDrawing() }
     func isEditable(_ page: Int) -> Bool { ready && !damaged.contains(page) }
     func changed(_ drawing: PKDrawing, page: Int) {
-        guard isEditable(page) else { return }
+        guard isEditable(page), drawings[page] != drawing else { return }
         drawings[page] = drawing
         saves[page]?.cancel()
         saves[page] = Task { [weak self] in
@@ -183,12 +185,13 @@ final class PDFHandwritingModel: ObservableObject {
     func commit(_ page: Int) {
         guard isEditable(page), let drawing = drawings[page] else { return }
         let data = drawing.dataRepresentation()
-        if records[page]?.drawing == data && records[page]?.svg != nil { return }
+        // Archive bytes may differ after decoding an unchanged PKDrawing.
+        if persistedDrawings[page] == drawing && records[page]?.svg != nil { return }
         let geometry = geometry(page)
         let svg = try? HandwritingSVG.export(drawing, geometry: geometry)
         let record = LocalHandwriting(revision: records[page]?.revision ?? 0, mutation: UUID().uuidString,
                                       geometry: geometry, drawing: data, svg: svg, dirty: true)
-        do { try write(record, page: page); records[page] = record; failedWrites.remove(page)
+        do { try write(record, page: page); records[page] = record; persistedDrawings[page] = drawing; failedWrites.remove(page)
             status = svg == nil ? "Drawing saved locally. SVG export needs retry." : "Saved on this iPad. Tap Sync to update Web."
         } catch { failedWrites.insert(page); status = "Could not save handwriting. Keep this page open and retry." }
     }
@@ -207,7 +210,7 @@ final class PDFHandwritingModel: ObservableObject {
         let drawing = envelope.drawing.isEmpty ? PKDrawing() : try PKDrawing(data: envelope.drawing)
         let record = LocalHandwriting(revision: envelope.revision, mutation: UUID().uuidString,
                                       geometry: envelope.geometry, drawing: envelope.drawing, svg: envelope.svg, dirty: false)
-        try write(record, page: page); records[page] = record; drawings[page] = drawing; generation += 1
+        try write(record, page: page); records[page] = record; drawings[page] = drawing; persistedDrawings[page] = drawing; generation += 1
     }
     func synchronize() async {
         guard canSync, let context, let client = context.client else { return }
@@ -250,6 +253,9 @@ final class PDFHandwritingModel: ObservableObject {
             status = conflicts.isEmpty ? (records.values.contains(where: { $0.dirty }) ? "New local changes remain. Tap Sync again." : "Handwriting synced with Web.") : "Conflict: newer server handwriting exists. Your local copy is kept."
         } catch { status = error.localizedDescription }
     }
+    #if DEBUG
+    func mutationForCheck(_ page: Int) -> String? { records[page]?.mutation }
+    #endif
     /// Explicit conflict resolution preserves a recovery copy before replacing either visible head.
     func resolveConflicts(keepLocal: Bool) async {
         guard let context, let client = context.client, !busy else { return }
@@ -332,7 +338,7 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
     private func configure(_ overlay: HandwritingPageOverlay, page: Int) {
         applying = true
         let drawing = model.drawing(page)
-        if overlay.canvas.drawing.dataRepresentation() != drawing.dataRepresentation() { overlay.canvas.drawing = drawing }
+        if overlay.canvas.drawing != drawing { overlay.canvas.drawing = drawing }
         overlay.canvas.tool = model.tool
         overlay.isUserInteractionEnabled = model.editing && !model.busy && model.isEditable(page)
         applying = false
@@ -415,6 +421,10 @@ enum HandwritingDeviceCheck {
             checks["annotations.pressureWidths"] = svg.contains("16.0000") || svg.utf8.count > 1000
             let restored = PDFHandwritingModel(document: document, file: file, context: context)
             await restored.start()
+            let unchangedMutation = restored.mutationForCheck(0)
+            restored.flush()
+            checks["annotations.noOpRestoreFlush"] = unchangedMutation == restored.mutationForCheck(0)
+            checks["annotations.archiveRoundTripEquality"] = drawing == (try PKDrawing(data:drawing.dataRepresentation()))
             checks["annotations.editableRestore"] = restored.drawing(0).strokes.count == 1 && restored.drawing(0).strokes[0].mask != nil
             checks["annotations.pageIsolation"] = restored.drawing(1).strokes.isEmpty
             if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,

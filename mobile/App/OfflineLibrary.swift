@@ -365,7 +365,10 @@ struct PDFReadingFile: Identifiable {
 /// 全屏逐页阅读；页码由 PDFKit 当前页面驱动。
 struct LibraryPDFReader: View {
     @State private var document: PDFDocument?
-    @State private var currentPage = 1
+    @StateObject private var reading: PDFReadingController
+    @State private var showPageJump = false
+    @State private var pageEntry = ""
+    private var currentPage: Int { reading.currentPage }
     @StateObject private var handwriting: PDFHandwritingModel
     @State private var confirmClear = false
     @State private var resolveConflict = false
@@ -374,9 +377,10 @@ struct LibraryPDFReader: View {
     let title: String
     @Environment(\.dismiss) private var dismiss
 
-    init(file: URL, title: String, annotationContext: PDFAnnotationContext? = nil, annotationModel: PDFHandwritingModel? = nil) {
+    init(file: URL, title: String, annotationContext: PDFAnnotationContext? = nil, annotationModel: PDFHandwritingModel? = nil, readingController: PDFReadingController? = nil) {
         let document = annotationModel?.document ?? PDFDocument(url: file)
         _document = State(initialValue: document)
+        _reading = StateObject(wrappedValue: readingController ?? PDFReadingController())
         _handwriting = StateObject(wrappedValue: annotationModel ?? PDFHandwritingModel(document: document ?? PDFDocument(), file: file, context: annotationContext))
         self.annotationContext = annotationContext
         self.title = title
@@ -386,35 +390,42 @@ struct LibraryPDFReader: View {
         NavigationStack {
             Group {
                 if let document, document.pageCount > 0, !document.isLocked {
-                    LibraryPDFCanvas(document: document, currentPage: $currentPage, handwriting: handwriting)
-                        .safeAreaInset(edge: .bottom) {
-                            VStack(spacing: 8) {
-                              if annotationContext != nil {
-                                if handwriting.editing {
-                                    HStack {
-                                        ColorPicker("Pen color", selection: $handwriting.color, supportsOpacity: false).labelsHidden()
-                                        Slider(value: $handwriting.width, in: 1...12) { Text("Pen width") }.frame(maxWidth: 180)
-                                        Text("\(Int(handwriting.width)) pt").font(.caption)
-                                        Toggle("Eraser", isOn: $handwriting.erasing).toggleStyle(.button)
-                                        Button("Clear page", role: .destructive) { confirmClear = true }
-                                    }
+                    if reading.prepared {
+                        LibraryPDFCanvas(document: document, currentPage: $reading.currentPage, handwriting: handwriting, reading: reading)
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                if reading.controlsVisible {
+                                    VStack(spacing: 8) {
+                                        if annotationContext != nil && handwriting.editing {
+                                            HStack {
+                                                ColorPicker("Pen color", selection: $handwriting.color, supportsOpacity: false).labelsHidden()
+                                                Slider(value: $handwriting.width, in: 1...12) { Text("Pen width") }.frame(maxWidth: 180)
+                                                Text("\(Int(handwriting.width)) pt").font(.caption)
+                                                Toggle("Eraser", isOn: $handwriting.erasing).toggleStyle(.button)
+                                                Button("Clear page", role: .destructive) { confirmClear = true }
+                                            }
+                                        }
+                                        if annotationContext != nil && (handwriting.editing || handwriting.busy || handwriting.hasConflicts || handwriting.status != "Handwriting synced with Web.") {
+                                            Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
+                                        }
+                                        if handwriting.hasConflicts { Button("Resolve handwriting conflict") { resolveConflict = true } }
+                                        HStack {
+                                            Text(handwriting.editing ? "Apple Pencil · switch to Read to browse" : (reading.layout == .continuous ? "Scroll to read" : "Swipe to turn pages"))
+                                                .font(.caption).foregroundStyle(.secondary)
+                                            Spacer()
+                                            Button {
+                                                pageEntry = String(currentPage); showPageJump = true
+                                            } label: {
+                                                Text("\(currentPage) / \(document.pageCount)").font(.subheadline.monospacedDigit())
+                                            }
+                                            .accessibilityLabel("Go to page")
+                                            .accessibilityValue("\(currentPage) of \(document.pageCount)")
+                                            .accessibilityIdentifier("pdfCurrentPage")
+                                        }
+                                    }.padding(.horizontal, 16).padding(.vertical, 10).background(.ultraThinMaterial)
                                 }
-                                Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
-                                if handwriting.hasConflicts { Button("Resolve handwriting conflict") { resolveConflict = true } }
-                              }
-                              HStack {
-                                Text(handwriting.editing ? "Apple Pencil writes · switch to Read to browse" : "Swipe left or right to turn pages")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Text("\(currentPage) / \(document.pageCount)")
-                                    .font(.subheadline.monospacedDigit())
-                                    .accessibilityIdentifier("pdfCurrentPage")
-                                Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("offlinePDFPageCount")
-                              }
-                            }.padding(12).background(LibraryStyle.background)
-                        }
+                            }
+                    } else { ProgressView("Opening PDF…") }
+
                 } else {
                     ContentUnavailableView("Could not open PDF", systemImage: "doc.text",
                                            description: Text("The file may be damaged or password-protected."))
@@ -425,7 +436,7 @@ struct LibraryPDFReader: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if annotationContext != nil {
                         Button(handwriting.editing ? "Read" : "Annotate", systemImage: handwriting.editing ? "book" : "pencil.tip") {
-                            handwriting.flush(); handwriting.editing.toggle()
+                            handwriting.flush(); reading.controlsVisible = true; handwriting.editing.toggle()
                         }.disabled(!handwriting.ready).accessibilityIdentifier("toggleHandwriting")
                     }
                 }
@@ -434,12 +445,53 @@ struct LibraryPDFReader: View {
                         Button("Sync", systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize() } }
                             .disabled(!handwriting.canSync).accessibilityIdentifier("syncHandwriting")
                     }
-                    Button("Done") { handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
+                    Menu {
+                        Picker("Reading direction", selection: $reading.layout) {
+                            Text("Continuous scroll").tag(PDFReadingLayout.continuous)
+                            Text("Swipe pages").tag(PDFReadingLayout.pages)
+                        }
+                        Picker("Page sizing", selection: $reading.fit) {
+                            Text("Fit width").tag(PDFReadingFit.width)
+                            Text("Fit page").tag(PDFReadingFit.page)
+                        }
+                        Button("Go to page", systemImage: "number") { pageEntry = String(currentPage); showPageJump = true }
+                        Button("Hide controls", systemImage: "arrow.up.left.and.arrow.down.right") { reading.controlsVisible = false }
+                            .disabled(handwriting.editing)
+                    } label: { Label("Reading settings", systemImage: "slider.horizontal.3") }
+                    .accessibilityIdentifier("pdfReadingSettings")
+                    Button("Done") { reading.persist(); handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
                 }
             }
-            .task { await handwriting.start() }
-            .onDisappear { handwriting.flush() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { handwriting.flush() } }
+            .toolbar(reading.controlsVisible ? .visible : .hidden, for: .navigationBar)
+            .statusBarHidden(!reading.controlsVisible)
+            .task {
+                await reading.prepare(file: handwriting.file, context: annotationContext, pageCount: document?.pageCount ?? 0)
+                await handwriting.start()
+            }
+            .onDisappear { reading.persist(); handwriting.flush() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { reading.persist(); handwriting.flush() } }
+            .sheet(isPresented: $showPageJump) {
+                NavigationStack {
+                    Form {
+                        Section("Page number · 1–\(document?.pageCount ?? 0)") {
+                            TextField("Page", text: $pageEntry).keyboardType(.numberPad).accessibilityIdentifier("pdfPageEntry")
+                            if PDFReadingState.pageNumber(pageEntry, pageCount: document?.pageCount ?? 0) == nil {
+                                Text("Enter a page within this document.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .navigationTitle("Go to page").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPageJump = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Go") {
+                                if let page = PDFReadingState.pageNumber(pageEntry, pageCount: document?.pageCount ?? 0) { reading.jump(page) }
+                                showPageJump = false
+                            }.disabled(PDFReadingState.pageNumber(pageEntry, pageCount: document?.pageCount ?? 0) == nil)
+                        }
+                    }
+                }.presentationDetents([.medium]).presentationDragIndicator(.visible)
+            }
             .confirmationDialog("Clear handwriting on this page?", isPresented: $confirmClear) {
                 Button("Clear page", role: .destructive) { handwriting.clear(currentPage - 1) }
             }
@@ -452,38 +504,21 @@ struct LibraryPDFReader: View {
     }
 }
 
-/// 横竖屏或分屏改变画布大小时重新适配页面，同时保持当前页。
-final class ReadingPDFView: PDFView {
-    private var previousSize = CGSize.zero
-    override func layoutSubviews() {
-        let changed = bounds.size != previousSize && bounds.width > 0 && bounds.height > 0
-        let page = currentPage
-        previousSize = bounds.size
-        super.layoutSubviews()
-        if changed, document != nil {
-            autoScales = true
-            if let page { go(to: page) }
-        }
-        // PDFKit can position its page controller after creating the overlay.
-        // Recompute against the final view hierarchy, including navigation bars.
-        (pageOverlayViewProvider as? HandwritingOverlayProvider)?.layoutOverlays()
-    }
-}
-
 /// 单页模式交给 PDFKit 的分页控制器处理滑动，保留原生缩放和文字选择。
 struct LibraryPDFCanvas: UIViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
     @ObservedObject var handwriting: PDFHandwritingModel
+    @ObservedObject var reading: PDFReadingController
 
     final class Coordinator: NSObject {
         var page: Binding<Int>
         var handwritingProvider: HandwritingOverlayProvider?
         init(page: Binding<Int>) { self.page = page }
         @objc func pageChanged(_ notification: Notification) {
-            guard let view = notification.object as? PDFView else { return }
+            guard let view = notification.object as? ReadingPDFView else { return }
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let view, let document = view.document, let current = view.currentPage else { return }
+                guard let view, !view.isRestoring, let document = view.document, let current = view.currentPage else { return }
                 let index = document.index(for: current)
                 if index != NSNotFound { self?.page.wrappedValue = index + 1 }
             }
@@ -496,6 +531,7 @@ struct LibraryPDFCanvas: UIViewRepresentable {
     func makeUIView(context: Context) -> ReadingPDFView {
         let view = ReadingPDFView()
         Self.configure(view, document: document)
+        view.attach(reading)
         view.accessibilityIdentifier = "offlinePDFReader"
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.pageChanged(_:)),
                                                name: .PDFViewPageChanged, object: view)
@@ -514,17 +550,22 @@ struct LibraryPDFCanvas: UIViewRepresentable {
         view.document = document
     }
 
+    static func dismantleUIView(_ view: ReadingPDFView, coordinator: Coordinator) { view.recordProgress(force: true) }
+
     func updateUIView(_ view: ReadingPDFView, context: Context) {
         context.coordinator.page = $currentPage
+        view.attach(reading); view.apply(layout: reading.layout, fit: reading.fit)
         if handwriting.ready {
             view.isInMarkupMode = handwriting.editing && !handwriting.busy
             if context.coordinator.handwritingProvider == nil {
                 let current = view.currentPage
+                let anchor = view.isRestoring ? reading.restoredLocation : view.snapshot()
                 let provider = HandwritingOverlayProvider(model: handwriting)
                 context.coordinator.handwritingProvider = provider
                 view.pageOverlayViewProvider = provider
                 view.document = nil; view.document = document
                 if let current { view.go(to: current) }
+                view.restoreAfterDocumentChange(anchor)
             }
             context.coordinator.handwritingProvider?.update()
         }

@@ -92,7 +92,7 @@ final class LoginModel: ObservableObject {
         guard !didStart else { return }; didStart = true
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-device-check") {
-            await runDeviceCheck()
+            await Task { await runDeviceCheck() }.value
             return
         }
         #endif
@@ -144,7 +144,11 @@ final class LoginModel: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("--ui-library-fixture"), args.contains("--ui-remember-login") else { return }
         var checks: [String: Bool] = [:]
-        if args.contains("--ui-annotation-check") {
+        if args.contains("--ui-reading-check") {
+            checks = await PDFReadingDeviceCheck.run()
+            if args.contains("--ui-annotation-check") { checks.merge(await HandwritingDeviceCheck.run()) { _, new in new } }
+            if args.contains("--ui-pdf-reader-check") { checks.merge(await PDFReaderDeviceCheck.run()) { _, new in new } }
+        } else if args.contains("--ui-annotation-check") {
             checks = await HandwritingDeviceCheck.run()
         } else if args.contains("--ui-pdf-reader-check") {
             checks = await PDFReaderDeviceCheck.run()
