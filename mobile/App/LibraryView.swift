@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import PDFKit
 import LibraryConnection
 
 /// iPad 书库使用品牌侧栏和封面网格，详情在内容栏内导航，窄窗口先展示书库。
@@ -8,6 +10,7 @@ struct LibraryView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .detail
     @State private var path: [LibraryBook] = []
     @State private var showOffline = false
+    @State private var showConversions = false
     @ObservedObject var offline: OfflineLibraryModel
     @Environment(\.dynamicTypeSize) private var typeSize
     let account: LibraryAccount
@@ -46,6 +49,7 @@ struct LibraryView: View {
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
                                 Button(L10n.text("Offline library")) { showOffline = true }
+                                Button(L10n.text("Cloud conversions")) { showConversions = true }
                                 Button(L10n.text("Disconnect"), role: .destructive, action: onDisconnect)
                                     .accessibilityIdentifier("disconnectLibrary")
                             } label: { Label(L10n.text("Account"), systemImage: "person.crop.circle") }
@@ -57,6 +61,7 @@ struct LibraryView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $showOffline) { OfflineLibraryView(model: offline) }
+        .sheet(isPresented: $showConversions) { CloudConversionSheet(model: model, book: nil, pencil: false, onReady: {}) }
         .onAppear {
             offline.connect(account)
             // 最大字号优先给书目和详情完整宽度；仍可通过系统侧栏按钮访问账号与导航。
@@ -260,6 +265,8 @@ private struct BookDetailPane: View {
     @ObservedObject var offline: OfflineLibraryModel
     @State private var readingPDF: PDFReadingFile?
     @State private var openPDFWhenReady = false
+    @State private var showConversion = false
+    @State private var convertForPencil = false
     @State private var detail: LibraryBookDetail?
     @State private var errorMessage: String?
     @State private var isLoading = false
@@ -287,6 +294,16 @@ private struct BookDetailPane: View {
                     }.padding(24).libraryPanel()
                 }
                 if let detail {
+                    Button(L10n.text("Read and annotate"), systemImage: "pencil.tip") {
+                        if let format = detail.formats.first(where: { $0.name.uppercased() == "PDF" }) {
+                            openPDFWhenReady = true
+                            if let preparedPDF { readingPDF = PDFReadingFile(url: preparedPDF); openPDFWhenReady = false }
+                            else { model.download(book: book, format: format) }
+                        } else { convertForPencil = true; showConversion = true }
+                    }.buttonStyle(.borderedProminent).accessibilityIdentifier("readAndAnnotate")
+                    Button(L10n.text("Convert format"), systemImage: "arrow.triangle.2.circlepath") {
+                        convertForPencil = false; showConversion = true
+                    }.buttonStyle(.bordered).accessibilityIdentifier("convertBook")
                     formats(detail)
                     if !detail.description.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
@@ -302,6 +319,19 @@ private struct BookDetailPane: View {
         .accessibilityIdentifier("bookDetail")
         .fullScreenCover(item: $readingPDF) { file in
             LibraryPDFReader(file: file.url, title: book.title, annotationContext: model.handwritingContext(book))
+        }
+        .sheet(isPresented: $showConversion) {
+            CloudConversionSheet(model: model, book: book, pencil: convertForPencil) {
+                Task {
+                    do {
+                        detail = try await model.detail(for: book, refresh: true)
+                        if convertForPencil, let format = detail?.formats.first(where: { $0.name.uppercased() == "PDF" }) {
+                            if let preparedPDF { readingPDF = PDFReadingFile(url: preparedPDF) }
+                            else { openPDFWhenReady = true; model.download(book: book, format: format) }
+                        }
+                    } catch { errorMessage = error.localizedDescription }
+                }
+            }
         }
         .onChange(of: preparedPDF) { _, file in
             if openPDFWhenReady, let file {
@@ -342,7 +372,7 @@ private struct BookDetailPane: View {
     private func formats(_ detail: LibraryBookDetail) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Label(L10n.text("Available formats"), systemImage: "doc.on.doc").font(.title3.bold())
-            ForEach(detail.formats) { format in
+            ForEach(detail.formats.sorted { ($0.name == "PDF" ? 0 : 1) < ($1.name == "PDF" ? 0 : 1) }) { format in
                 VStack(alignment: .leading, spacing: 14) {
                   HStack(alignment: .center, spacing: 14) {
                     Image(systemName: "doc.text").font(.title3).foregroundStyle(LibraryStyle.accent).accessibilityHidden(true)
@@ -440,3 +470,190 @@ private struct BookDetailPane: View {
         } catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
     }
 }
+
+
+/// Cloud jobs survive closing this sheet; request identifiers survive uncertain network replies.
+private struct CloudConversionSheet: View {
+    @ObservedObject var model: LibraryModel
+    let book: LibraryBook?
+    let pencil: Bool
+    let onReady: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var capability: ConversionCapability?
+    @State private var queue: ConversionQueue?
+    @State private var source = "EPUB"
+    @State private var target = "PDF"
+    @State private var errorMessage: String?
+    @State private var submitting = false
+    @State private var selectedJob: String?
+    @State private var ready = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let book {
+                    Section(book.title) {
+                        if pencil { Text(capability?.formats.contains("PDF") == true ? L10n.text("PDF is ready for reading and annotation.") : L10n.text("Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept.")) }
+                        if let capability {
+                            Picker(L10n.text("From"), selection: $source) {
+                                ForEach(capability.sources, id: \.self) { Text($0).tag($0) }
+                            }.disabled(pencil)
+                            Picker(L10n.text("To"), selection: $target) {
+                                ForEach(capability.targets, id: \.self) { Text($0).tag($0) }
+                            }.disabled(pencil)
+                            Text(L10n.text("A completed PDF becomes the preferred reading format. Originals are retained."))
+                                .font(.footnote).foregroundStyle(.secondary)
+                            if !pencil || capability.formats.contains("PDF") == false {
+                            Button(L10n.text("Start cloud conversion")) { Task { await submit(book) } }
+                                .disabled(!capability.can_convert || submitting || source == target || (pencil && !capability.sources.contains("EPUB")))
+                                .accessibilityIdentifier("startCloudConversion")
+                            }
+                            if !capability.can_convert { Text(L10n.text("Cloud conversion is unavailable on this server.")) }
+                        } else { ProgressView() }
+                        if ready {
+                            Button(pencil ? L10n.text("Read and annotate") : L10n.text("Done")) {
+                                dismiss(); onReady()
+                            }.accessibilityIdentifier("conversionReady")
+                        }
+                    }
+                }
+                if let errorMessage { Section { Text(errorMessage).foregroundStyle(.red) } }
+                Section(L10n.text("Cloud queue")) {
+                    if let queue {
+                        Text(L10n.format("%lld queued · %lld running", Int64(queue.queue.queued), Int64(queue.queue.running)))
+                        if queue.jobs.isEmpty { Text(L10n.text("No conversion jobs")) }
+                        ForEach(queue.jobs) { job in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(job.title).font(.headline)
+                                Text("\(job.source) → \(job.target) · \(job.statusText)")
+                                if job.isActive { ProgressView(value: job.progress) }
+                                if job.status == .failed { Text(L10n.text("Conversion failed. You can submit a new conversion.")) .foregroundStyle(.red) }
+                            }.accessibilityIdentifier("conversion-\(job.id)")
+                        }
+                    } else { ProgressView() }
+                }
+            }
+            .navigationTitle(L10n.text("Cloud conversions"))
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { dismiss(); if ready { onReady() } } } }
+            .task {
+                while !Task.isCancelled {
+                    await refresh()
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+            }
+        }
+    }
+
+    private func pendingKey(_ book: LibraryBook) -> String {
+        "conversion.request|" + model.conversionScope + "|\(book.id)|\(source)|\(target)"
+    }
+    private func submit(_ book: LibraryBook) async {
+        submitting = true; errorMessage = nil; ready = false
+        defer { submitting = false }
+        let key = pendingKey(book)
+        let requestID = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+        UserDefaults.standard.set(requestID.uuidString, forKey: key)
+        do {
+            let job = try await model.conversionClient.convert(bookID: book.id, request: ConversionRequest(requestID: requestID, source: source, target: target))
+            selectedJob = job.id
+            if !job.isActive { UserDefaults.standard.removeObject(forKey: key) }
+            ready = job.status == .completed
+            await refresh()
+        } catch { errorMessage = error.localizedDescription }
+    }
+    private func refresh() async {
+        do {
+            if let book {
+                let value = try await model.conversionClient.conversionCapability(bookID: book.id)
+                capability = value
+                if pencil, value.formats.contains("PDF") { ready = true }
+                if !pencil, !value.sources.contains(source) { source = value.sources.first ?? "" }
+            }
+            let value = try await model.conversionClient.conversionQueue()
+            try Task.checkCancellation()
+            queue = value
+            if let book, let job = value.jobs.first(where: { $0.id == selectedJob }) {
+                ready = job.status == .completed
+                if !job.isActive { UserDefaults.standard.removeObject(forKey: pendingKey(book)) }
+            }
+        } catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
+    }
+}
+
+#if DEBUG
+@MainActor
+enum CloudConversionDeviceCheck {
+    static func run(client: LibraryClient, account: LibraryAccount) async {
+        let manager = FileManager.default
+        let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("cloud-followup-check")
+        var checks: [String: Bool] = [:]
+        var report: [String: Any] = [:]
+        var host: UIViewController?
+        defer { host?.dismiss(animated: false) }
+        func save() { report["checks"] = checks; try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted,.sortedKeys]).write(to: root.appendingPathComponent("report.json")) }
+        func capture(_ name: String) {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first, let window = scene.windows.first(where: { $0.isKeyWindow }) else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            try? image.pngData()?.write(to: root.appendingPathComponent(name))
+        }
+        do {
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            let book = try await client.books(query: "Pride and Prejudice", limit: 10).rows.first(where: { $0.id == 171 })!
+            let offline = OfflineLibraryModel()
+            let model = LibraryModel(client: client, account: account, offline: offline, onExpired: {})
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first, let parent = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+            let controller = UIHostingController(rootView: CloudConversionSheet(model: model, book: book, pencil: true, onReady: {}))
+            controller.overrideUserInterfaceStyle = .dark
+            parent.present(controller, animated: false); host = controller
+            try await Task.sleep(for: .seconds(3)); capture("ipad-cloud-queue.png")
+            let metadata = try await client.annotationDocument(bookID: 171)
+            let version = metadata.file_version
+            let pencilBefore = try await client.annotationPage(bookID: 171, version: version, page: 0)
+            let original = try await client.webAnnotationPage(bookID: 171, version: version, page: 0)
+            let item = PDFWebItem(id: UUID(), kind: "highlight", rects: [[45,70,160,18]], text: "Desktop annotation interoperability check")
+            let note = PDFWebItem(id: UUID(), kind: "note", rects: [[220,70,1,1]], text: "电脑端批注同步验证")
+            let upload = PDFWebUpload(baseRevision: original.revision, mutationID: UUID(), items: original.items + [item,note])
+            let saved = try await client.saveWebAnnotation(bookID: 171, version: version, page: 0, upload: upload)
+            let replay = try await client.saveWebAnnotation(bookID: 171, version: version, page: 0, upload: upload)
+            checks["web.idempotent"] = saved.revision == replay.revision
+            checks["web.saved"] = saved.items.contains(where: { $0.id == item.id })
+            let pencilAfter = try await client.annotationPage(bookID: 171, version: version, page: 0)
+            checks["web.pencilUnchanged"] = pencilBefore.revision == pencilAfter.revision && pencilBefore.drawing == pencilAfter.drawing
+            controller.dismiss(animated: false)
+            let downloaded = try await client.download(book: book, format: "PDF") { _ in }
+            defer { try? manager.removeItem(at: downloaded) }
+            let pdfFile = root.appendingPathComponent("converted.pdf")
+            try? manager.removeItem(at: pdfFile); try manager.copyItem(at: downloaded, to: pdfFile)
+            guard let document = PDFDocument(url: pdfFile) else { throw PDFAnnotationError.invalidResponse }
+            let context = PDFAnnotationContext(book: book, server: account.server, username: account.username, client: client)
+            let handwriting = PDFHandwritingModel(document: document, file: pdfFile, context: context)
+            await handwriting.start()
+            checks["web.nativeReadback"] = handwriting.webPages[0]?.items.contains(where: { $0.id == item.id }) == true
+            let offlineContext = PDFAnnotationContext(book: book, server: account.server, username: account.username, client: nil)
+            let offlineModel = PDFHandwritingModel(document: document, file: pdfFile, context: offlineContext)
+            await offlineModel.start()
+            checks["web.offlinePersistence"] = offlineModel.webPages[0]?.items.contains(where: { $0.id == item.id }) == true
+            let qaSuite = "LibraryPad.cloud-preview." + UUID().uuidString
+            let qaDefaults = UserDefaults(suiteName: qaSuite)!
+            defer { qaDefaults.removePersistentDomain(forName: qaSuite) }
+            let reading = PDFReadingController(store: PDFReadingStateStore(defaults: qaDefaults))
+            await reading.prepare(file: pdfFile, context: context, pageCount: document.pageCount)
+            reading.layout = .pages; reading.fit = .page
+            let reader = UIHostingController(rootView: LibraryPDFReader(file: pdfFile, title: book.title, annotationContext: context, annotationModel: handwriting, readingController: reading))
+            reader.modalPresentationStyle = .fullScreen; reader.overrideUserInterfaceStyle = .dark
+            parent.present(reader, animated: false); host = reader
+            try await Task.sleep(for: .seconds(2))
+            func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+            let overlays = descendants(reader.view).compactMap { $0 as? HandwritingPageOverlay }
+            report["overlayInfo"] = overlays.map { ["page": $0.canvas.tag, "shapes": $0.webLayer.layer.sublayers?.count ?? 0, "frame": String(describing: $0.webLayer.frame), "hidden": $0.isHidden] as [String: Any] }
+            checks["web.nativeLayersRendered"] = overlays.contains { ($0.webLayer.layer.sublayers?.count ?? 0) >= 2 }
+            capture("ipad-shared-annotations.png")
+            // Remove only this test object, using CAS so a concurrent edit is never replaced.
+            let restored = try await client.saveWebAnnotation(bookID: 171, version: version, page: 0, upload: PDFWebUpload(baseRevision: saved.revision, mutationID: UUID(), items: original.items))
+            checks["web.testObjectRemoved"] = !restored.items.contains(where: { $0.id == item.id })
+            await handwriting.synchronize()
+            report["passed"] = checks.values.allSatisfy { $0 }; save()
+        } catch { report["error"] = error.localizedDescription; save() }
+    }
+}
+#endif

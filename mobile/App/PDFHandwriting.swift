@@ -117,6 +117,7 @@ final class PDFHandwritingModel: ObservableObject {
     private(set) var version = ""
     private var directory: URL?
     private var records: [Int: LocalHandwriting] = [:]
+    @Published private(set) var webPages: [Int: PDFWebEnvelope] = [:]
     private var drawings: [Int: PKDrawing] = [:]
     private var persistedDrawings: [Int: PKDrawing] = [:]
     private var saves: [Int: Task<Void, Never>] = [:]
@@ -166,6 +167,10 @@ final class PDFHandwritingModel: ObservableObject {
                     drawings[page] = record.drawing.isEmpty ? PKDrawing() : try PKDrawing(data: record.drawing)
                     persistedDrawings[page] = drawings[page]
                 } catch { damaged.insert(page) }
+            }
+            for page in 0..<document.pageCount {
+                let cached = directory!.appendingPathComponent("web-\(page).json")
+                if let data = try? Data(contentsOf: cached), let value = try? JSONDecoder().decode(PDFWebEnvelope.self, from: data), value.file_version == version, value.geometry == geometry(page) { webPages[page] = value }
             }
             ready = true; generation += 1
             status = damaged.isEmpty ? L10n.text("Saved on this iPad. Tap Sync to update Web.") : L10n.text("A local page could not be loaded. Its file has been kept.")
@@ -250,6 +255,16 @@ final class PDFHandwritingModel: ObservableObject {
                     if records[page]?.dirty != true { try adopt(envelope, page: page) }
                 }
             }
+            // Desktop objects have their own revision stream; never decode them as PencilKit drawings.
+            let webIndex = try await client.webAnnotationIndex(bookID: context.book.id, version: version)
+            for entry in webIndex.pages where entry.page >= 0 && entry.page < document.pageCount {
+                if webPages[entry.page]?.revision == entry.revision { continue }
+                let value = try await client.webAnnotationPage(bookID: context.book.id, version: version, page: entry.page)
+                guard value.geometry == geometry(entry.page) else { throw PDFAnnotationError.invalidResponse }
+                if let directory { try JSONEncoder().encode(value).write(to: directory.appendingPathComponent("web-\(entry.page).json"), options: .atomic) }
+                webPages[entry.page] = value
+            }
+            generation += 1
             status = conflicts.isEmpty ? (records.values.contains(where: { $0.dirty }) ? L10n.text("New local changes remain. Tap Sync again.") : L10n.text("Handwriting synced with Web.")) : L10n.text("Conflict: newer server handwriting exists. Your local copy is kept.")
         } catch { status = error.localizedDescription }
     }
@@ -285,6 +300,8 @@ final class PDFHandwritingModel: ObservableObject {
 /// This handles intrinsic rotation, crop origins, zoom and PDFKit's own view transforms together.
 final class HandwritingPageOverlay: UIView {
     let canvas = PKCanvasView()
+    let webLayer = UIView()
+    private var webItems: [PDFWebItem] = []
     weak var pdfView: PDFView?
     weak var page: PDFPage?
     let geometry: PDFPageGeometry
@@ -297,7 +314,28 @@ final class HandwritingPageOverlay: UIView {
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.contentInset = .zero
         canvas.contentSize = CGSize(width: geometry.width, height: geometry.height)
+        webLayer.isUserInteractionEnabled = false
+        addSubview(webLayer)
         addSubview(canvas)
+    }
+    func setWebItems(_ items: [PDFWebItem]) {
+        webLayer.layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        for item in items {
+            for rect in item.rects where rect.count == 4 {
+                let bounds = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+                let shape = CAShapeLayer()
+                if item.kind == "highlight" {
+                    shape.path = UIBezierPath(rect: bounds).cgPath; shape.fillColor = UIColor.systemYellow.withAlphaComponent(0.32).cgColor
+                } else if item.kind == "underline" {
+                    let path = UIBezierPath(); path.move(to: CGPoint(x: bounds.minX, y: bounds.maxY)); path.addLine(to: CGPoint(x: bounds.maxX, y: bounds.maxY))
+                    shape.path = path.cgPath; shape.strokeColor = UIColor.systemRed.cgColor; shape.lineWidth = 1.5
+                } else {
+                    shape.path = UIBezierPath(roundedRect: CGRect(x: bounds.minX, y: bounds.minY, width: 14, height: 14), cornerRadius: 2).cgPath
+                    shape.fillColor = UIColor.systemBlue.cgColor
+                }
+                webLayer.layer.addSublayer(shape)
+            }
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
@@ -312,6 +350,7 @@ final class HandwritingPageOverlay: UIView {
         canvas.transform = CGAffineTransform(a: (x.x-origin.x)/geometry.width, b: (x.y-origin.y)/geometry.width,
                                              c: (y.x-origin.x)/geometry.height, d: (y.y-origin.y)/geometry.height, tx: 0, ty: 0)
         canvas.center = CGPoint(x: (x.x+y.x)/2, y: (x.y+y.y)/2)
+        webLayer.bounds = canvas.bounds; webLayer.transform = canvas.transform; webLayer.center = canvas.center
     }
 }
 
@@ -339,6 +378,7 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
         applying = true
         let drawing = model.drawing(page)
         if overlay.canvas.drawing != drawing { overlay.canvas.drawing = drawing }
+        overlay.setWebItems(model.webPages[page]?.items ?? [])
         overlay.canvas.tool = model.tool
         overlay.isUserInteractionEnabled = model.editing && !model.busy && model.isEditable(page)
         applying = false

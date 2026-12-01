@@ -384,6 +384,18 @@ public final class LibraryClient {
         let body = try JSONEncoder().encode(upload)
         return try JSONDecoder().decode(PDFAnnotationEnvelope.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/pages/\(page)", body: body))
     }
+    public func saveWebAnnotation(bookID: Int, version: String, page: Int, upload: PDFWebUpload) async throws -> PDFWebEnvelope {
+        try JSONDecoder().decode(PDFWebEnvelope.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/web-pages/\(page)", body: JSONEncoder().encode(upload)))
+    }
+    public func webAnnotationIndex(bookID: Int, version: String) async throws -> PDFAnnotationIndex {
+        try JSONDecoder().decode(PDFAnnotationIndex.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/web-pages"))
+    }
+    public func webAnnotationPage(bookID: Int, version: String, page: Int) async throws -> PDFWebEnvelope {
+        let value = try JSONDecoder().decode(PDFWebEnvelope.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/web-pages/\(page)"))
+        guard value.file_version == version, value.page == page, value.revision >= 0,
+              value.items.allSatisfy({ ["note","highlight","underline"].contains($0.kind) && $0.rects.allSatisfy({ $0.count == 4 && $0.allSatisfy(\.isFinite) }) }) else { throw PDFAnnotationError.invalidResponse }
+        return value
+    }
     private func annotationRequest(path: String, body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: server.appendingPathComponent("api/annotations/v1/" + path))
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -405,6 +417,44 @@ public final class LibraryClient {
         }
         guard response.statusCode == 200, response.url?.path == request.url?.path,
               response.mimeType == "application/json" else { throw PDFAnnotationError.invalidResponse }
+        return data
+    }
+
+    public func conversionCapability(bookID: Int) async throws -> ConversionCapability {
+        let value = try JSONDecoder().decode(ConversionCapability.self, from: await conversionRequest(path:"books/\(bookID)/conversion"))
+        guard value.book_id == bookID else { throw LibraryReadError.invalidResponse }
+        return value
+    }
+    public func conversionQueue() async throws -> ConversionQueue {
+        let value = try JSONDecoder().decode(ConversionQueue.self, from: await conversionRequest(path:"conversions"))
+        guard value.queue.queued >= 0, value.queue.running >= 0,
+              value.jobs.allSatisfy({ UUID(uuidString:$0.id) != nil && $0.progress.isFinite && (0...1).contains($0.progress) }) else { throw LibraryReadError.invalidResponse }
+        return value
+    }
+    public func convert(bookID: Int, request: ConversionRequest) async throws -> ConversionJob {
+        let value = try JSONDecoder().decode(ConversionJob.self, from: await conversionRequest(path:"books/\(bookID)/conversions",body:JSONEncoder().encode(request)))
+        guard value.book_id == bookID, UUID(uuidString:value.id) != nil, value.source == request.source, value.target == request.target,
+              value.progress.isFinite, (0...1).contains(value.progress) else { throw LibraryReadError.invalidResponse }
+        return value
+    }
+    private func conversionRequest(path: String, body: Data? = nil) async throws -> Data {
+        var request = URLRequest(url: server.appendingPathComponent("api/mobile/v1/" + path))
+        request.setValue("application/json", forHTTPHeaderField:"Accept")
+        if let body {
+            guard let annotationCSRF else { throw LibraryReadError.sessionExpired }
+            request.httpMethod = "POST"; request.httpBody = body
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.setValue(annotationCSRF,forHTTPHeaderField:"X-CSRFToken")
+            request.setValue(server.appendingPathComponent("login").absoluteString,forHTTPHeaderField:"Referer")
+        }
+        let (data, raw) = try await session.data(for:request)
+        guard let response = raw as? HTTPURLResponse else { throw LibraryReadError.invalidResponse }
+        if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path { throw LibraryReadError.sessionExpired }
+        if response.statusCode == 403 { throw LibraryReadError.forbidden }
+        if response.statusCode == 409 { throw ConversionError.conflict }
+        if response.statusCode == 503 || response.statusCode == 404 { throw ConversionError.unavailable }
+        if response.statusCode == 400 { throw ConversionError.invalidRequest }
+        guard [200,202].contains(response.statusCode), response.url?.path == request.url?.path, response.mimeType == "application/json" else { throw LibraryReadError.invalidResponse }
         return data
     }
 

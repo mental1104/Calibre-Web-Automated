@@ -1,17 +1,22 @@
+/* Shared app and package localization. */
 "%lld book" = "%lld book";
 "%lld books" = "%lld books";
 "%lld match" = "%lld match";
 "%lld matches" = "%lld matches";
 "%lld of %lld" = "%lld of %lld";
 "%lld pt" = "%lld pt";
+"%lld queued · %lld running" = "%lld queued · %lld running";
 "%lld+ books" = "%lld+ books";
 "500+ matches · refine your search" = "500+ matches · refine your search";
+"A completed PDF becomes the preferred reading format. Originals are retained." = "A completed PDF becomes the preferred reading format. Originals are retained.";
+"A conversion is already pending or the queue is full. Refresh the queue before retrying." = "A conversion is already pending or the queue is full. Refresh the queue before retrying.";
 "A home for\nyour books." = "A home for\nyour books.";
 "A local page could not be loaded. Its file has been kept." = "A local page could not be loaded. Its file has been kept.";
 "Account" = "Account";
 "All books" = "All books";
 "Annotate" = "Annotate";
 "Another copy has newer handwriting. Your changes are kept on this iPad." = "Another copy has newer handwriting. Your changes are kept on this iPad.";
+"Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept." = "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept.";
 "Apple Pencil · switch to Read to browse" = "Apple Pencil · switch to Read to browse";
 "Available formats" = "Available formats";
 "Available offline" = "Available offline";
@@ -36,11 +41,19 @@
 "Clear" = "Clear";
 "Clear handwriting on this page?" = "Clear handwriting on this page?";
 "Clear page" = "Clear page";
+"Cloud conversion is unavailable on this server." = "Cloud conversion is unavailable on this server.";
+"Cloud conversions" = "Cloud conversions";
+"Cloud queue" = "Cloud queue";
+"Completed" = "Completed";
 "Conflict: newer server handwriting exists. Your local copy is kept." = "Conflict: newer server handwriting exists. Your local copy is kept.";
 "Connect to Calibre-Web Automated to browse your books." = "Connect to Calibre-Web Automated to browse your books.";
 "Contents" = "Contents";
 "Contents and pages" = "Contents and pages";
 "Continuous scroll" = "Continuous scroll";
+"Conversion failed" = "Conversion failed";
+"Conversion failed. You can submit a new conversion." = "Conversion failed. You can submit a new conversion.";
+"Convert format" = "Convert format";
+"Converting" = "Converting";
 "Could not connect. Check the server address and your network." = "Could not connect. Check the server address and your network.";
 "Could not open PDF" = "Could not open PDF";
 "Could not open handwriting storage. %@" = "Could not open handwriting storage. %@";
@@ -49,6 +62,7 @@
 "Could not remove the local file. Please try again." = "Could not remove the local file. Please try again.";
 "Could not save handwriting. Keep this page open and retry." = "Could not save handwriting. Keep this page open and retry.";
 "Description" = "Description";
+"Desktop annotations" = "Desktop annotations";
 "Disconnect" = "Disconnect";
 "Document navigation" = "Document navigation";
 "Done" = "Done";
@@ -61,6 +75,7 @@
 "Export this format to open it in a compatible reader." = "Export this format to open it in a compatible reader.";
 "Fit page" = "Fit page";
 "Fit width" = "Fit width";
+"From" = "From";
 "Go" = "Go";
 "Go to page" = "Go to page";
 "Handwriting needs a library identity." = "Handwriting needs a library identity.";
@@ -79,6 +94,8 @@
 "Navigate PDF" = "Navigate PDF";
 "New local changes remain. Tap Sync again." = "New local changes remain. Tap Sync again.";
 "No books prepared for offline access yet." = "No books prepared for offline access yet.";
+"No conversion jobs" = "No conversion jobs";
+"No desktop annotations" = "No desktop annotations";
 "No embedded contents" = "No embedded contents";
 "No files available" = "No files available";
 "No lists yet" = "No lists yet";
@@ -89,6 +106,7 @@
 "On this iPad" = "On this iPad";
 "Open book" = "Open book";
 "Opening PDF…" = "Opening PDF…";
+"PDF is ready for reading and annotation." = "PDF is ready for reading and annotation.";
 "Page" = "Page";
 "Page %lld" = "Page %lld";
 "Page number · 1–%lld" = "Page number · 1–%lld";
@@ -100,11 +118,14 @@
 "Preparing offline access · %@" = "Preparing offline access · %@";
 "Preparing offline access..." = "Preparing offline access...";
 "Publish this iPad's copy" = "Publish this iPad's copy";
+"Queued" = "Queued";
 "Read" = "Read";
 "Read PDF" = "Read PDF";
+"Read and annotate" = "Read and annotate";
 "Reading direction" = "Reading direction";
 "Reading settings" = "Reading settings";
 "Reconnect with saved login" = "Reconnect with saved login";
+"Refresh book formats and try the conversion again." = "Refresh book formats and try the conversion again.";
 "Refresh shelves" = "Refresh shelves";
 "Remove" = "Remove";
 "Remove bookmark" = "Remove bookmark";
@@ -138,6 +159,7 @@
 "Signed in, but login information could not be saved. Please sign in again next time." = "Signed in, but login information could not be saved. Please sign in again next time.";
 "Signing in..." = "Signing in...";
 "Size unavailable" = "Size unavailable";
+"Start cloud conversion" = "Start cloud conversion";
 "Swipe pages" = "Swipe pages";
 "Swipe to turn pages" = "Swipe to turn pages";
 "Sync" = "Sync";
@@ -158,6 +180,7 @@
 "This server does not expose the standard sign-in form. SSO is not supported yet." = "This server does not expose the standard sign-in form. SSO is not supported yet.";
 "Title" = "Title";
 "Title or author" = "Title or author";
+"To" = "To";
 "Toggle reading controls" = "Toggle reading controls";
 "Too many sign-in attempts. Wait a minute before trying again." = "Too many sign-in attempts. Wait a minute before trying again.";
 "Try a different title or author." = "Try a different title or author.";

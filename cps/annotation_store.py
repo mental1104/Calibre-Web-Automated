@@ -139,3 +139,92 @@ class AnnotationStore:
             connection.execute('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)',
                                (owner, book, version, page, current + 1, mutation, digest, json.dumps(envelope, allow_nan=False)))
             return envelope
+
+
+class WebAnnotationStore(AnnotationStore):
+    """A separate revision stream keeps desktop objects independent of PencilKit archives."""
+    def __init__(self, path):
+        super().__init__(path)
+        with self.connection() as connection:
+            connection.execute('''CREATE TABLE IF NOT EXISTS web_revisions (
+                owner TEXT NOT NULL, book TEXT NOT NULL, version TEXT NOT NULL,
+                page INTEGER NOT NULL, revision INTEGER NOT NULL, mutation TEXT NOT NULL,
+                payload_hash TEXT NOT NULL, envelope TEXT NOT NULL,
+                PRIMARY KEY(owner,book,version,page,revision), UNIQUE(owner,book,mutation))''')
+
+    def get(self, owner, book, version, page, revision=None):
+        with self.connection() as connection:
+            query = 'SELECT envelope FROM web_revisions WHERE owner=? AND book=? AND version=? AND page=?'
+            args = [str(owner), book, version, page]
+            if revision is not None:
+                query += ' AND revision=?'
+                args.append(revision)
+            row = connection.execute(query + ' ORDER BY revision DESC LIMIT 1', args).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def pages(self, owner, book, version):
+        with self.connection() as connection:
+            return [dict(row) for row in connection.execute('SELECT page,MAX(revision) AS revision FROM web_revisions WHERE owner=? AND book=? AND version=? GROUP BY page', (str(owner), book, version))]
+
+    @staticmethod
+    def render(items, geometry):
+        if not isinstance(items, list) or len(items) > 1000:
+            raise ValueError('invalid_web_items')
+        body = []
+        ids = set()
+        for item in items:
+            if not isinstance(item, dict) or set(item) != {'id', 'kind', 'rects', 'text'}:
+                raise ValueError('invalid_web_item')
+            from uuid import UUID
+            try:
+                identifier = str(UUID(item['id']))
+            except (ValueError, TypeError, AttributeError):
+                raise ValueError('invalid_web_id')
+            if identifier in ids:
+                raise ValueError('duplicate_web_id')
+            ids.add(identifier)
+            kind, rects, text = item['kind'], item['rects'], item['text']
+            if kind not in ('highlight', 'underline', 'note') or not isinstance(text, str) or len(text) > 1000 or not isinstance(rects, list) or not 1 <= len(rects) <= 100:
+                raise ValueError('invalid_web_item')
+            for rect in rects:
+                if not isinstance(rect, list) or len(rect) != 4 or any(type(n) not in (int, float) or not math.isfinite(n) for n in rect):
+                    raise ValueError('invalid_web_rect')
+                x, y, width, height = rect
+                if min(x, y) < 0 or min(width, height) <= 0 or x + width > geometry['width'] + .1 or y + height > geometry['height'] + .1:
+                    raise ValueError('web_rect_outside_page')
+                if kind == 'highlight':
+                    body.append(f'<rect x="{x}" y="{y}" width="{width}" height="{height}" fill="#FFD60A" fill-opacity="0.32"/>')
+                elif kind == 'underline':
+                    body.append(f'<path d="M{x} {y+height}h{width}" fill="none" stroke="#E03E3E" stroke-width="1.5"/>')
+            if kind == 'note':
+                x, y, _, _ = rects[0]
+                body.append(f'<rect x="{x}" y="{y}" width="14" height="14" rx="2" fill="#2474C7"/><text x="{x+3}" y="{y+11}" font-size="11" fill="#FFFFFF">✎</text>')
+                # Note content stays structured JSON and is shown with textContent, never inserted as HTML.
+        return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}">{}</svg>'.format(geometry['width'], geometry['height'], ''.join(body))
+
+    def save(self, owner, book, version, page, payload, geometry):
+        from uuid import UUID
+        try:
+            mutation = str(UUID(payload['mutation_id']))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise ValueError('invalid_mutation')
+        base = payload.get('base_revision')
+        if type(base) is not int or base < 0 or payload.get('schema_version') != 1:
+            raise ValueError('invalid_revision')
+        items = payload.get('items')
+        svg = self.render(items, geometry)
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        with self.connection() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            previous = connection.execute('SELECT * FROM web_revisions WHERE owner=? AND book=? AND mutation=?', (str(owner), book, mutation)).fetchone()
+            if previous:
+                if previous['payload_hash'] != digest or previous['version'] != version or previous['page'] != page:
+                    raise ValueError('mutation_reused')
+                return json.loads(previous['envelope'])
+            row = connection.execute('SELECT MAX(revision) FROM web_revisions WHERE owner=? AND book=? AND version=? AND page=?', (str(owner), book, version, page)).fetchone()
+            current = row[0] or 0
+            if base != current:
+                raise RevisionConflict(current)
+            envelope = dict(schema_version=1, revision=current+1, mutation_id=mutation, file_version=version, page=page, geometry=geometry, items=items, svg=svg)
+            connection.execute('INSERT INTO web_revisions VALUES(?,?,?,?,?,?,?,?)', (str(owner), book, version, page, current+1, mutation, digest, json.dumps(envelope, allow_nan=False)))
+            return envelope

@@ -103,6 +103,12 @@ final class LoginModel: ObservableObject {
         await restoreAndSignIn()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-annotation-service-check") { await verifyAnnotationService() }
+        if ProcessInfo.processInfo.arguments.contains("--live-web-annotation-check"), let client, let account {
+            Task { await CloudConversionDeviceCheck.run(client: client, account: account) }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--live-conversion-check"), let client {
+            Task { await verifyConversion(client) }
+        }
         if ProcessInfo.processInfo.arguments.contains("--live-annotation-experience"), let client, let account {
             Task { await LiveAnnotationExperience.run(client: client, account: account) }
         }
@@ -110,6 +116,43 @@ final class LoginModel: ObservableObject {
     }
 
     #if DEBUG
+    /// Opt-in end-to-end check uses this device's saved session and preserves the EPUB.
+    private func verifyConversion(_ client: LibraryClient) async {
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("conversion-check.json")
+        var report: [String: Any] = [:]
+        func save() { try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: file) }
+        do {
+            let cap = try await client.conversionCapability(bookID: 171)
+            report["capability"] = cap.sources.contains("EPUB") && cap.targets.contains("PDF") && cap.can_convert
+            let request = ConversionRequest(requestID: UUID(uuidString: "3b9060f0-702b-4a7d-a937-94c095fc6370")!, source: "EPUB", target: "PDF")
+            let job = try await client.convert(bookID: 171, request: request)
+            let replay = try await client.convert(bookID: 171, request: request)
+            report["idempotent"] = job.id == replay.id
+            report["jobID"] = job.id; save()
+            for _ in 0..<180 {
+                let queue = try await client.conversionQueue()
+                if let current = queue.jobs.first(where: { $0.id == job.id }) {
+                    report["status"] = current.status.rawValue; report["progress"] = current.progress; save()
+                    if current.status == .failed { throw ConversionError.invalidRequest }
+                    if current.status == .completed {
+                        let refreshed = try await client.conversionCapability(bookID: 171)
+                        report["keptEPUB"] = refreshed.formats.contains("EPUB")
+                        report["createdPDF"] = refreshed.formats.contains("PDF")
+                        report["prefersPDF"] = refreshed.preferred_format == "PDF"
+                        let document = try await client.annotationDocument(bookID: 171)
+                        report["pdfPages"] = document.page_count
+                        report["pdfVersion"] = document.file_version
+                        report["passed"] = document.page_count > 0 && refreshed.preferred_format == "PDF" && refreshed.formats.contains("EPUB")
+                        save(); return
+                    }
+                }
+                try await Task.sleep(for: .seconds(2))
+            }
+            report["error"] = "timeout"
+        } catch { report["error"] = error.localizedDescription }
+        save()
+    }
+
     /// Read-only live-service verification; emits booleans only, never account or book content.
     private func verifyAnnotationService() async {
         var checks = ["service.signedIn": account != nil]

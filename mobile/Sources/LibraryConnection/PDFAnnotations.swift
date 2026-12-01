@@ -51,3 +51,30 @@ public enum PDFAnnotationError: LocalizedError {
         }
     }
 }
+
+public struct PDFWebItem: Codable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let rects: [[Double]]
+    public let text: String
+    public init(id: UUID, kind: String, rects: [[Double]], text: String) {
+        self.id = id.uuidString; self.kind = kind; self.rects = rects; self.text = text
+    }
+}
+public struct PDFWebEnvelope: Codable, Sendable {
+    public let revision: Int
+    public let file_version: String
+    public let page: Int
+    public let geometry: PDFPageGeometry
+    public let items: [PDFWebItem]
+}
+
+public struct PDFWebUpload: Encodable, Sendable {
+    public let schema_version = 1
+    public let base_revision: Int
+    public let mutation_id: String
+    public let items: [PDFWebItem]
+    public init(baseRevision: Int, mutationID: UUID, items: [PDFWebItem]) {
+        base_revision = baseRevision; mutation_id = mutationID.uuidString; self.items = items
+    }
+}

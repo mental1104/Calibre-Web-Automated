@@ -1,17 +1,22 @@
+/* Shared app and package localization. */
 "%lld book" = "%lld 本書";
 "%lld books" = "%lld 本書";
 "%lld match" = "%lld 處匹配";
 "%lld matches" = "%lld 處匹配";
 "%lld of %lld" = "第 %lld 頁，共 %lld 頁";
 "%lld pt" = "%lld 磅";
+"%lld queued · %lld running" = "%lld 項等待中 · %lld 項轉換中";
 "%lld+ books" = "至少 %lld 本書";
 "500+ matches · refine your search" = "已找到至少 500 處，請縮小搜索範圍";
+"A completed PDF becomes the preferred reading format. Originals are retained." = "轉換成功後優先使用 PDF 閱讀，原格式文件會保留。";
+"A conversion is already pending or the queue is full. Refresh the queue before retrying." = "已有轉換任務或隊列已滿，請刷新隊列後重試。";
 "A home for\nyour books." = "爲你的書，\n安一個家。";
 "A local page could not be loaded. Its file has been kept." = "有一頁本機批註無法載入，原文件已保留。";
 "Account" = "賬號";
 "All books" = "全部圖書";
 "Annotate" = "批註";
 "Another copy has newer handwriting. Your changes are kept on this iPad." = "其他副本中有更新的批註，你的修改已保留在此 iPad。";
+"Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept." = "Apple Pencil 批註需要 PDF。請先在雲端轉換，原 EPUB 文件會保留。";
 "Apple Pencil · switch to Read to browse" = "使用 Apple Pencil 書寫，切換到“閱讀”以瀏覽";
 "Available formats" = "可用格式";
 "Available offline" = "已可離線閱讀";
@@ -36,11 +41,19 @@
 "Clear" = "清除";
 "Clear handwriting on this page?" = "要清空此頁的批註嗎？";
 "Clear page" = "清空此頁批註";
+"Cloud conversion is unavailable on this server." = "此服務器暫不支持雲端轉換。";
+"Cloud conversions" = "雲端轉換";
+"Cloud queue" = "雲端隊列";
+"Completed" = "已完成";
 "Conflict: newer server handwriting exists. Your local copy is kept." = "存在衝突：服務器有更新的批註，本機副本已保留。";
 "Connect to Calibre-Web Automated to browse your books." = "連接 Calibre-Web Automated，瀏覽你的藏書。";
 "Contents" = "目錄";
 "Contents and pages" = "目錄與頁面";
 "Continuous scroll" = "上下連續滾動";
+"Conversion failed" = "轉換失敗";
+"Conversion failed. You can submit a new conversion." = "轉換失敗，可以重新提交轉換任務。";
+"Convert format" = "轉換格式";
+"Converting" = "轉換中";
 "Could not connect. Check the server address and your network." = "無法連接，請檢查服務器地址和網絡。";
 "Could not open PDF" = "無法打開 PDF";
 "Could not open handwriting storage. %@" = "無法打開批註存儲。%@";
@@ -49,6 +62,7 @@
 "Could not remove the local file. Please try again." = "無法移除本機文件，請重試。";
 "Could not save handwriting. Keep this page open and retry." = "無法保存批註，請保持此頁打開並重試。";
 "Description" = "簡介";
+"Desktop annotations" = "電腦端批註";
 "Disconnect" = "斷開連接";
 "Document navigation" = "文檔導航";
 "Done" = "完成";
@@ -61,6 +75,7 @@
 "Export this format to open it in a compatible reader." = "導出此文件後，可使用兼容的閱讀器打開。";
 "Fit page" = "適合整頁";
 "Fit width" = "適合寬度";
+"From" = "原格式";
 "Go" = "跳轉";
 "Go to page" = "跳轉到頁碼";
 "Handwriting needs a library identity." = "請先連接書庫以使用批註。";
@@ -79,6 +94,8 @@
 "Navigate PDF" = "文檔導航";
 "New local changes remain. Tap Sync again." = "本機還有新的修改，請再次點“同步”。";
 "No books prepared for offline access yet." = "還沒有下載可供離線閱讀的圖書。";
+"No conversion jobs" = "暫無轉換任務";
+"No desktop annotations" = "暫無電腦端批註";
 "No embedded contents" = "此文檔沒有內置目錄";
 "No files available" = "暫無可用文件";
 "No lists yet" = "暫無列表";
@@ -89,6 +106,7 @@
 "On this iPad" = "在此 iPad 上";
 "Open book" = "打開圖書";
 "Opening PDF…" = "正在打開 PDF…";
+"PDF is ready for reading and annotation." = "PDF 已就緒，可以開始閱讀與批註。";
 "Page" = "頁碼";
 "Page %lld" = "第 %lld 頁";
 "Page number · 1–%lld" = "頁碼範圍：1–%lld";
@@ -100,11 +118,14 @@
 "Preparing offline access · %@" = "正在下載離線圖書 · %@";
 "Preparing offline access..." = "正在下載離線圖書…";
 "Publish this iPad's copy" = "同步此 iPad 的版本";
+"Queued" = "等待中";
 "Read" = "閱讀";
 "Read PDF" = "閱讀 PDF";
+"Read and annotate" = "閱讀與批註";
 "Reading direction" = "閱讀方式";
 "Reading settings" = "閱讀設置";
 "Reconnect with saved login" = "使用已保存的信息重新連接";
+"Refresh book formats and try the conversion again." = "請刷新書籍格式後重試轉換。";
 "Refresh shelves" = "刷新書架";
 "Remove" = "移除";
 "Remove bookmark" = "移除書籤";
@@ -138,6 +159,7 @@
 "Signed in, but login information could not be saved. Please sign in again next time." = "已登錄，但無法保存登錄信息。下次使用時請重新登錄。";
 "Signing in..." = "正在登錄…";
 "Size unavailable" = "大小未知";
+"Start cloud conversion" = "開始雲端轉換";
 "Swipe pages" = "左右翻頁";
 "Swipe to turn pages" = "左右滑動翻頁";
 "Sync" = "同步";
@@ -158,6 +180,7 @@
 "This server does not expose the standard sign-in form. SSO is not supported yet." = "此服務器未提供標準登錄表單，目前暫不支持單點登錄。";
 "Title" = "名稱";
 "Title or author" = "書名或作者";
+"To" = "目標格式";
 "Toggle reading controls" = "顯示或隱藏閱讀工具欄";
 "Too many sign-in attempts. Wait a minute before trying again." = "登錄嘗試過多，請稍等片刻後重試。";
 "Try a different title or author." = "試試其他書名或作者。";

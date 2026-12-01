@@ -335,6 +335,51 @@ final class LibraryClientTests: XCTestCase {
             XCTFail("Expected sign-in to fail")
         } catch { XCTAssertEqual(error as? LoginError, expected) }
     }
+    func testConversionUsesSessionCSRFAndPreservesRequestIdentity() async throws {
+        let client = try client()
+        let identifier = UUID()
+        let jobID = UUID().uuidString
+        var bodies: [Data] = []
+        StubProtocol.handler = { request in
+            let path = request.url!.path
+            if path.hasSuffix("/login") {
+                if request.httpMethod == "POST" { return .init(url: URL(string:"https://library.example/books/")!, body:"", type:"text/html") }
+                return .init(url:request.url!,body:"<input name='csrf_token' value='conversion-csrf'>",type:"text/html")
+            }
+            if path.hasSuffix("listbooks") { return .init(url:request.url!,body:"{\"total\":0,\"totalNotFiltered\":0,\"rows\":[]}") }
+            XCTAssertEqual(path,"/books/api/mobile/v1/books/171/conversions")
+            XCTAssertEqual(request.httpMethod,"POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"X-CSRFToken"),"conversion-csrf")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Content-Type"),"application/json")
+            bodies.append(request.httpBody!)
+            let body = "{\"id\":\"\(jobID)\",\"book_id\":171,\"book_uuid\":\"book\",\"title\":\"Title\",\"source\":\"EPUB\",\"target\":\"PDF\",\"status\":\"queued\",\"progress\":0,\"created\":1,\"updated\":1}"
+            return .init(url:request.url!,status:202,body:body)
+        }
+        _ = try await client.signIn(username:"reader",password:"fixture")
+        let request = ConversionRequest(requestID:identifier,source:"EPUB",target:"PDF")
+        let first = try await client.convert(bookID:171,request:request)
+        let replay = try await client.convert(bookID:171,request:request)
+        XCTAssertEqual(first.id,replay.id); XCTAssertTrue(first.isActive)
+        let firstBody = try JSONSerialization.jsonObject(with:bodies[0]) as! [String:Any]
+        let replayBody = try JSONSerialization.jsonObject(with:bodies[1]) as! [String:Any]
+        XCTAssertEqual(firstBody["request_id"] as? String,identifier.uuidString)
+        XCTAssertEqual(replayBody["request_id"] as? String,identifier.uuidString)
+        XCTAssertEqual(firstBody["make_primary"] as? Bool,true)
+    }
+    func testConversionRejectsInvalidQueueAndWrongBook() async throws {
+        let client = try client()
+        StubProtocol.handler = { request in
+            .init(url:request.url!,body:"{\"jobs\":[],\"queue\":{\"queued\":-1,\"running\":0}}")
+        }
+        do { _ = try await client.conversionQueue(); XCTFail("Negative queue accepted") }
+        catch LibraryReadError.invalidResponse {} catch { XCTFail("\(error)") }
+        StubProtocol.handler = { request in
+            .init(url:request.url!,body:"{\"book_id\":999,\"formats\":[\"EPUB\"],\"sources\":[\"EPUB\"],\"targets\":[\"PDF\"],\"can_convert\":true}")
+        }
+        do { _ = try await client.conversionCapability(bookID:171); XCTFail("Wrong book accepted") }
+        catch LibraryReadError.invalidResponse {} catch { XCTFail("\(error)") }
+    }
+
 }
 
 /// 测试用 HTTP 响应，URL 可模拟系统完成同 origin 重定向后的最终位置。

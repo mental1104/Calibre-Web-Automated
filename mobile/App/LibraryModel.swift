@@ -62,6 +62,8 @@ final class LibraryModel: ObservableObject {
     func handwritingContext(_ book: LibraryBook) -> PDFAnnotationContext {
         PDFAnnotationContext(book: book, server: annotationAccount.server, username: annotationAccount.username, client: client)
     }
+    var conversionClient: LibraryClient { client }
+    var conversionScope: String { annotationAccount.server.absoluteString + "|" + annotationAccount.username }
     private let client: LibraryClient
     private let onExpired: () -> Void
     private var generation = 0
@@ -147,8 +149,8 @@ final class LibraryModel: ObservableObject {
     /// - Parameter book: 当前选中的书目。
     /// - Returns: 由现有 Companion 端点校验后的详情。
     /// - Throws: 网络、权限或协议错误；会话失效同时触发返回登录页。
-    func detail(for book: LibraryBook) async throws -> LibraryBookDetail {
-        if let cached = details[book.id] { return cached }
+    func detail(for book: LibraryBook, refresh: Bool = false) async throws -> LibraryBookDetail {
+        if !refresh, let cached = details[book.id] { return cached }
         do {
             let detail = try await client.detail(for: book)
             try Task.checkCancellation()

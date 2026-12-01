@@ -7,7 +7,7 @@ from pathlib import Path
 from flask import Blueprint, Response, jsonify, request
 from pypdf import PdfReader
 
-from .annotation_store import AnnotationStore, RevisionConflict
+from .annotation_store import AnnotationStore, WebAnnotationStore, RevisionConflict
 
 
 @lru_cache(maxsize=16)
@@ -116,6 +116,54 @@ def build_blueprint(resolve_pdf, user_id, database_path):
         if revision is None or revision < 1:
             return jsonify(error='revision_required'), 400
         result = AnnotationStore(database_path()).get(owner, book, version, page, revision)
+        if result is None:
+            return jsonify(error='annotation_not_found'), 404
+        response = Response(result['svg'], content_type='image/svg+xml')
+        response.headers['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'none'"
+        return response
+
+    @api.get('/books/<int:book_id>/pdf/<version>/web-pages')
+    def web_index(book_id, version):
+        value, error = context(book_id, version)
+        if error:
+            return error
+        owner, book, document = value
+        return jsonify(pages=WebAnnotationStore(database_path()).pages(owner, book, version))
+
+    @api.route('/books/<int:book_id>/pdf/<version>/web-pages/<int:page>', methods=['GET', 'PUT'])
+    def web_annotation(book_id, version, page):
+        value, error = context(book_id, version)
+        if error:
+            return error
+        owner, book, document = value
+        if page >= document['page_count']:
+            return jsonify(error='page_not_found'), 404
+        store = WebAnnotationStore(database_path())
+        geometry = document['pages'][page]
+        if request.method == 'GET':
+            return jsonify(store.get(owner, book, version, page) or dict(schema_version=1, revision=0, file_version=version, page=page, geometry=geometry, items=[], svg=''))
+        if request.content_length is None or request.content_length > 1_000_000:
+            return jsonify(error='payload_too_large'), 413
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error='invalid_payload'), 400
+        try:
+            return jsonify(store.save(owner, book, version, page, payload, geometry))
+        except RevisionConflict as conflict:
+            return jsonify(error='revision_conflict', revision=conflict.revision), 409
+
+    @api.get('/books/<int:book_id>/pdf/<version>/web-pages/<int:page>/svg')
+    def web_svg(book_id, version, page):
+        value, error = context(book_id, version)
+        if error:
+            return error
+        owner, book, document = value
+        if page >= document['page_count']:
+            return jsonify(error='page_not_found'), 404
+        revision = request.args.get('revision', type=int)
+        if revision is None or revision < 1:
+            return jsonify(error='revision_required'), 400
+        result = WebAnnotationStore(database_path()).get(owner, book, version, page, revision)
         if result is None:
             return jsonify(error='annotation_not_found'), 404
         response = Response(result['svg'], content_type='image/svg+xml')

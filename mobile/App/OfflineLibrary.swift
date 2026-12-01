@@ -368,6 +368,7 @@ struct LibraryPDFReader: View {
     @StateObject private var reading: PDFReadingController
     @StateObject private var navigation: PDFNavigationModel
     @State private var showNavigation = false
+    @State private var showWebNotes = false
     @State private var showPageJump = false
     @State private var pageEntry = ""
     private var currentPage: Int { reading.currentPage }
@@ -458,6 +459,7 @@ struct LibraryPDFReader: View {
                             .disabled(!handwriting.canSync).accessibilityIdentifier("syncHandwriting")
                     }
                     Menu {
+                        Button(L10n.text("Desktop annotations")) { showWebNotes = true }
                         Picker(L10n.text("Reading direction"), selection: $reading.layout) {
                             Text(L10n.text("Continuous scroll")).tag(PDFReadingLayout.continuous)
                             Text(L10n.text("Swipe pages")).tag(PDFReadingLayout.pages)
@@ -487,6 +489,21 @@ struct LibraryPDFReader: View {
             .sheet(isPresented:$showNavigation) {
                 PDFNavigationPanel(model:navigation,reading:reading) {
                     handwriting.flush(); handwriting.editing = false; reading.controlsVisible = true
+                }
+            }
+            .sheet(isPresented: $showWebNotes) {
+                NavigationStack {
+                    List {
+                        ForEach(handwriting.webPages.keys.sorted(), id: \.self) { page in
+                            Section(L10n.format("Page %lld", Int64(page+1))) {
+                                ForEach(handwriting.webPages[page]?.items ?? []) { item in
+                                    Text(item.text.isEmpty ? item.kind : item.text).textSelection(.enabled)
+                                }
+                            }
+                        }
+                        if handwriting.webPages.values.allSatisfy({ $0.items.isEmpty }) { Text(L10n.text("No desktop annotations")) }
+                    }.navigationTitle(L10n.text("Desktop annotations"))
+                        .toolbar { Button(L10n.text("Done")) { showWebNotes = false } }
                 }
             }
             .sheet(isPresented: $showPageJump) {
