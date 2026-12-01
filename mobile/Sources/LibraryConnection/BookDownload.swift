@@ -25,9 +25,9 @@ public enum BookDownloadError: LocalizedError, Equatable {
     /// 返回可重试的文件或响应问题说明。
     public var errorDescription: String? {
         switch self {
-        case .invalidFormat: return "This file format cannot be downloaded."
-        case .invalidFile: return "The server did not return a valid book file."
-        case .incompleteFile: return "The download is incomplete. Please try again."
+        case .invalidFormat: return L10n.text("This file format cannot be downloaded.")
+        case .invalidFile: return L10n.text("The server did not return a valid book file.")
+        case .incompleteFile: return L10n.text("The download is incomplete. Please try again.")
         }
     }
 }

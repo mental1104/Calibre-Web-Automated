@@ -63,11 +63,11 @@ public enum LibraryReadError: LocalizedError, Equatable {
     /// 返回界面可读的错误原因，不携带原始响应正文。
     public var errorDescription: String? {
         switch self {
-        case .sessionExpired: return "Your session expired. Please sign in again."
-        case .forbidden: return "Your account cannot access this resource."
-        case .invalidResponse: return "The library returned an unexpected response."
-        case .missingBook: return "This book is no longer available. Refresh your library."
-        case .rateLimited: return "The library is rate limiting requests. Please wait before trying again."
+        case .sessionExpired: return L10n.text("Your session expired. Please sign in again.")
+        case .forbidden: return L10n.text("Your account cannot access this resource.")
+        case .invalidResponse: return L10n.text("The library returned an unexpected response.")
+        case .missingBook: return L10n.text("This book is no longer available. Refresh your library.")
+        case .rateLimited: return L10n.text("The library is rate limiting requests. Please wait before trying again.")
         }
     }
 }

@@ -1,3 +1,4 @@
+import LibraryConnection
 import SwiftUI
 
 /// 根视图持有会话；未连接时展示品牌登录页，认证失效后回到同一入口。
@@ -13,14 +14,14 @@ struct LoginView: View {
     /// 返回统一深色主题，沿用 Web caliBlur 外观，同时保留原生输入和导航行为。
     var body: some View {
         Group {
-            if model.isDeviceCheck { ProgressView("Checking app...") }
+            if model.isDeviceCheck { ProgressView(L10n.text("Checking app...")) }
             else if let account = model.account, let client = model.client {
                 LibraryView(client: client, account: account, offline: offline, onDisconnect: model.disconnect, onExpired: model.sessionExpired)
             } else { loginForm }
         }
         .task { await model.start() }
-        .alert("Login information", isPresented: Binding(get: { model.credentialWarning != nil }, set: { if !$0 { model.credentialWarning = nil } })) {
-            Button("OK") { model.credentialWarning = nil }
+        .alert(L10n.text("Login information"), isPresented: Binding(get: { model.credentialWarning != nil }, set: { if !$0 { model.credentialWarning = nil } })) {
+            Button(L10n.text("OK")) { model.credentialWarning = nil }
         } message: { Text(model.credentialWarning ?? "") }
         .tint(LibraryStyle.accent)
         .preferredColorScheme(.dark)
@@ -61,9 +62,9 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 26) {
             LibraryBrand()
             VStack(alignment: .leading, spacing: 12) {
-                Text("A home for\nyour books.")
+                Text(L10n.text("A home for\nyour books."))
                     .font(.system(.largeTitle, design: .serif).weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                Text("Your collection, always close.")
+                Text(L10n.text("Your collection, always close."))
                     .font(.title3).foregroundStyle(.secondary)
             }
             Rectangle().fill(LibraryStyle.accent).frame(width: 48, height: 3).accessibilityHidden(true)
@@ -74,8 +75,8 @@ struct LoginView: View {
     private var connectionForm: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Welcome to your library").font(.title2.bold())
-                Text("Connect to Calibre-Web Automated to browse your books.")
+                Text(L10n.text("Welcome to your library")).font(.title2.bold())
+                Text(L10n.text("Connect to Calibre-Web Automated to browse your books."))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             fields
@@ -87,7 +88,7 @@ struct LoginView: View {
                 HStack(spacing: 10) {
                     Spacer(minLength: 0)
                     if model.isSigningIn { ProgressView().tint(LibraryStyle.accent) }
-                    Text(model.isSigningIn ? "Signing in..." : "Sign in").bold()
+                    Text(model.isSigningIn ? L10n.text("Signing in...") : L10n.text("Sign in")).bold()
                     Image(systemName: "arrow.right").accessibilityHidden(true)
                     Spacer(minLength: 0)
                 }.padding(.vertical, 10)
@@ -96,12 +97,12 @@ struct LoginView: View {
             .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 12))
             .disabled(!model.canSignIn).accessibilityIdentifier("signInButton")
             if model.savedLoginAvailable && !model.isSigningIn {
-                Button("Reconnect with saved login", systemImage: "key.fill") {
+                Button(L10n.text("Reconnect with saved login"), systemImage: "key.fill") {
                     focusedField = nil
                     loginTask = Task { await model.retrySavedSignIn() }
                 }.accessibilityIdentifier("reconnectSavedLogin")
             }
-            Button("Offline library", systemImage: "books.vertical") { showOffline = true }
+            Button(L10n.text("Offline library"), systemImage: "books.vertical") { showOffline = true }
                 .frame(maxWidth: .infinity).accessibilityIdentifier("openOfflineLibrary")
         }
         .padding(28).libraryPanel()
@@ -111,8 +112,8 @@ struct LoginView: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Server address", systemImage: "server.rack").font(.subheadline.weight(.medium))
-                TextField("Server address", text: $model.address,
+                Label(L10n.text("Server address"), systemImage: "server.rack").font(.subheadline.weight(.medium))
+                TextField(L10n.text("Server address"), text: $model.address,
                           prompt: Text(verbatim: "https://books.example.com").foregroundColor(.secondary))
                     .keyboardType(.URL).textContentType(.URL).accessibilityIdentifier("serverAddress")
                     .focused($focusedField, equals: .server).submitLabel(.next)
@@ -120,16 +121,16 @@ struct LoginView: View {
                     .padding(12).background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }
             VStack(alignment: .leading, spacing: 8) {
-                Label("Username", systemImage: "person").font(.subheadline.weight(.medium))
-                TextField("Username", text: $model.username)
+                Label(L10n.text("Username"), systemImage: "person").font(.subheadline.weight(.medium))
+                TextField(L10n.text("Username"), text: $model.username)
                     .textContentType(.username).accessibilityIdentifier("username")
                     .focused($focusedField, equals: .username).submitLabel(.next)
                     .onSubmit { focusedField = .password }
                     .padding(12).background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }
             VStack(alignment: .leading, spacing: 8) {
-                Label("Password", systemImage: "lock").font(.subheadline.weight(.medium))
-                SecureField("Password", text: $model.password)
+                Label(L10n.text("Password"), systemImage: "lock").font(.subheadline.weight(.medium))
+                SecureField(L10n.text("Password"), text: $model.password)
                     .textContentType(.password).accessibilityIdentifier("password")
                     .focused($focusedField, equals: .password)
                     .submitLabel(.go).onSubmit(startSignIn)

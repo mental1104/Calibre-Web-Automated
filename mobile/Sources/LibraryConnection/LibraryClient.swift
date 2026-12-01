@@ -29,13 +29,13 @@ public enum LoginError: LocalizedError, Equatable {
     /// 返回可向用户展示的英文错误说明。
     public var errorDescription: String? {
         switch self {
-        case .invalidServer: return "Enter an HTTPS server address without a query, fragment or embedded credentials."
-        case .missingCredentials: return "Enter your username and password. Guest access is not a sign-in."
-        case .unsupportedLogin: return "This server does not expose the standard sign-in form. SSO is not supported yet."
-        case .rejected: return "Sign-in was not accepted. Check your credentials and whether password sign-in is enabled."
-        case .invalidResponse: return "The server did not return a valid authenticated library response."
-        case .rateLimited: return "Too many sign-in attempts. Wait a minute before trying again."
-        case .serverFailure: return "The library server is unavailable. Try again later."
+        case .invalidServer: return L10n.text("Enter an HTTPS server address without a query, fragment or embedded credentials.")
+        case .missingCredentials: return L10n.text("Enter your username and password. Guest access is not a sign-in.")
+        case .unsupportedLogin: return L10n.text("This server does not expose the standard sign-in form. SSO is not supported yet.")
+        case .rejected: return L10n.text("Sign-in was not accepted. Check your credentials and whether password sign-in is enabled.")
+        case .invalidResponse: return L10n.text("The server did not return a valid authenticated library response.")
+        case .rateLimited: return L10n.text("Too many sign-in attempts. Wait a minute before trying again.")
+        case .serverFailure: return L10n.text("The library server is unavailable. Try again later.")
         }
     }
 }

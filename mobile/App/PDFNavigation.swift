@@ -62,7 +62,7 @@ actor PDFThumbnailRenderer {
 
 @MainActor
 final class PDFNavigationModel: ObservableObject {
-    enum Tab: String, CaseIterable, Identifiable { case contents = "Contents", pages = "Pages", bookmarks = "Bookmarks", search = "Search"; var id:Self { self } }
+    enum Tab: String, CaseIterable, Identifiable { case contents = "Contents", pages = "Pages", bookmarks = "Bookmarks", search = "Search"; var id:Self { self }; var title:String { L10n.text(rawValue) } }
     @Published var tab: Tab = .contents
     @Published var query = ""
     @Published private(set) var outline: [PDFOutlineRow] = []
@@ -96,7 +96,7 @@ final class PDFNavigationModel: ObservableObject {
                 let box = pdfPage.bounds(for:.cropBox).intersection(pdfPage.bounds(for:.mediaBox))
                 if box.width > 0 && box.height > 0 { location = .init(page:page,x:min(1,max(0,(point.x-box.minX)/box.width)),y:min(1,max(0,(point.y-box.minY)/box.height))) }
             }
-            rows.append(.init(id:path,title:node.label?.isEmpty == false ? node.label! : "Untitled section",depth:depth,page:page,location:location))
+            rows.append(.init(id:path,title:node.label?.isEmpty == false ? node.label! : L10n.text("Untitled section"),depth:depth,page:page,location:location))
             for child in 0..<node.numberOfChildren { if let next = node.child(at:child) { visit(next,path:path+".\(child)",depth:depth+1) } }
         }
         if let root = document.outlineRoot { for index in 0..<root.numberOfChildren { if let child = root.child(at:index) { visit(child,path:String(index),depth:0) } } }
@@ -106,12 +106,12 @@ final class PDFNavigationModel: ObservableObject {
     func toggleBookmark() {
         guard let reading, !reading.identity.isEmpty, let location = reading.view?.snapshot() else { return }
         if let existing = bookmarks.first(where: { $0.location.page == location.page }) { remove(existing) }
-        else { bookmarks.append(PDFBookmark(location:location,title:"Page \(location.page+1)")); saveBookmarks() }
+        else { bookmarks.append(PDFBookmark(location:location,title:"Page \(location.page+1)",automaticTitle:true)); saveBookmarks() }
     }
     func rename(_ bookmark:PDFBookmark,to title:String) {
         let title = String(title.trimmingCharacters(in:.whitespacesAndNewlines).prefix(120))
         guard !title.isEmpty, let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
-        bookmarks[index].title = title; saveBookmarks()
+        bookmarks[index].title = title; bookmarks[index].automaticTitle = false; saveBookmarks()
     }
     func remove(_ bookmark:PDFBookmark) { bookmarks.removeAll { $0.id == bookmark.id }; saveBookmarks() }
     private func saveBookmarks() {
@@ -141,7 +141,7 @@ final class PDFNavigationModel: ObservableObject {
         reading?.view?.highlightedSelections = nil
         let query = text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        guard let copy = PDFDocument(url:file), !copy.isLocked else { searchError = "This PDF could not be searched."; return }
+        guard let copy = PDFDocument(url:file), !copy.isLocked else { searchError = L10n.text("This PDF could not be searched."); return }
         searching = true
         let current = PDFSearchSession(document:copy,owner:self); session = current
         copy.beginFindString(query,withOptions:[.caseInsensitive])
@@ -184,18 +184,18 @@ struct PDFNavigationPanel: View {
     var body: some View {
         NavigationStack {
             VStack(spacing:0) {
-                Picker("Document navigation",selection:$model.tab) { ForEach(PDFNavigationModel.Tab.allCases) { Text($0.rawValue).tag($0) } }
+                Picker(L10n.text("Document navigation"),selection:$model.tab) { ForEach(PDFNavigationModel.Tab.allCases) { Text($0.title).tag($0) } }
                     .pickerStyle(.segmented).padding()
                 content
             }
-            .navigationTitle("Navigate PDF").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationTitle(L10n.text("Navigate PDF")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button(L10n.text("Done")) { dismiss() } } }
             .onDisappear { model.cancelSearch() }
             .onChange(of:model.tab) { _,tab in if tab != .search { model.cancelSearch() } }
-            .alert("Rename bookmark",isPresented:Binding(get:{renaming != nil},set:{ if !$0 { renaming = nil } })) {
-                TextField("Title",text:$bookmarkTitle)
-                Button("Save") { if let renaming { model.rename(renaming,to:bookmarkTitle) }; renaming = nil }.disabled(bookmarkTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                Button("Cancel",role:.cancel) { renaming = nil }
+            .alert(L10n.text("Rename bookmark"),isPresented:Binding(get:{renaming != nil},set:{ if !$0 { renaming = nil } })) {
+                TextField(L10n.text("Title"),text:$bookmarkTitle)
+                Button(L10n.text("Save")) { if let renaming { model.rename(renaming,to:bookmarkTitle) }; renaming = nil }.disabled(bookmarkTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                Button(L10n.text("Cancel"),role:.cancel) { renaming = nil }
             }
         }.presentationDetents([.large]).presentationDragIndicator(.visible)
     }
@@ -203,7 +203,7 @@ struct PDFNavigationPanel: View {
         switch model.tab {
         case .contents:
             if model.outline.isEmpty {
-                ContentUnavailableView { Label("No embedded contents",systemImage:"list.bullet") } description: { Text("Browse page thumbnails to find a section.") } actions: { Button("Browse pages") { model.tab = .pages } }
+                ContentUnavailableView { Label(L10n.text("No embedded contents"),systemImage:"list.bullet") } description: { Text(L10n.text("Browse page thumbnails to find a section.")) } actions: { Button(L10n.text("Browse pages")) { model.tab = .pages } }
             } else {
                 List(model.outline) { item in
                     Button { model.select(item); choose(); dismiss() } label: {
@@ -218,36 +218,36 @@ struct PDFNavigationPanel: View {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:135,maximum:190))],spacing:12) {
                         ForEach(0..<model.document.pageCount,id:\.self) { page in
                             Button { reading.jump(page+1); choose(); dismiss() } label: { PDFThumbnailCell(page:page,current:page+1 == reading.currentPage,renderer:model.thumbnails) }
-                                .buttonStyle(.plain).id(page).accessibilityLabel("Page \(page+1)")
+                                .buttonStyle(.plain).id(page).accessibilityLabel(L10n.format("Page %lld", Int64(page+1)))
                         }
                     }.padding()
                 }.onAppear { scroll.scrollTo(max(0,reading.currentPage-1),anchor:.center) }
             }
         case .bookmarks:
             List {
-                Button(model.isBookmarked(reading.currentPage-1) ? "Remove bookmark from this page" : "Bookmark this page",systemImage:"bookmark") { model.toggleBookmark() }
-                if model.bookmarks.isEmpty { Text("Saved pages will appear here.").foregroundStyle(.secondary) }
+                Button(model.isBookmarked(reading.currentPage-1) ? L10n.text("Remove bookmark from this page") : L10n.text("Bookmark this page"),systemImage:"bookmark") { model.toggleBookmark() }
+                if model.bookmarks.isEmpty { Text(L10n.text("Saved pages will appear here.")).foregroundStyle(.secondary) }
                 ForEach(model.bookmarks) { bookmark in
                     Button { model.select(bookmark); choose(); dismiss() } label: {
-                        HStack { Text(bookmark.title); Spacer(); Text("\(bookmark.location.page+1)").foregroundStyle(.secondary).monospacedDigit() }
+                        HStack { Text(bookmark.displayTitle); Spacer(); Text("\(bookmark.location.page+1)").foregroundStyle(.secondary).monospacedDigit() }
                     }.contextMenu {
-                        Button("Rename",systemImage:"pencil") { bookmarkTitle = bookmark.title; renaming = bookmark }
-                        Button("Remove bookmark",systemImage:"trash",role:.destructive) { model.remove(bookmark) }
-                    }.swipeActions { Button("Remove",role:.destructive) { model.remove(bookmark) } }
+                        Button(L10n.text("Rename"),systemImage:"pencil") { bookmarkTitle = bookmark.displayTitle; renaming = bookmark }
+                        Button(L10n.text("Remove bookmark"),systemImage:"trash",role:.destructive) { model.remove(bookmark) }
+                    }.swipeActions { Button(L10n.text("Remove"),role:.destructive) { model.remove(bookmark) } }
                 }
             }.listStyle(.plain)
         case .search:
             VStack {
-                HStack { Image(systemName:"magnifyingglass"); TextField("Search PDF text",text:$model.query).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("pdfSearchQuery"); if !model.query.isEmpty { Button("Clear",systemImage:"xmark.circle.fill") { model.query = "" }.labelStyle(.iconOnly) } }
+                HStack { Image(systemName:"magnifyingglass"); TextField(L10n.text("Search PDF text"),text:$model.query).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("pdfSearchQuery"); if !model.query.isEmpty { Button(L10n.text("Clear"),systemImage:"xmark.circle.fill") { model.query = "" }.labelStyle(.iconOnly) } }
                     .padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:10)).padding(.horizontal)
-                HStack { if model.searching { ProgressView().controlSize(.small) }; Text(model.limited ? "500+ matches · refine your search" : "\(model.hits.count) matches").font(.caption).foregroundStyle(.secondary); Spacer() }.padding(.horizontal)
+                HStack { if model.searching { ProgressView().controlSize(.small) }; Text(model.limited ? L10n.text("500+ matches · refine your search") : L10n.matches(model.hits.count)).font(.caption).foregroundStyle(.secondary); Spacer() }.padding(.horizontal)
                 if let error = model.searchError { ContentUnavailableView(error,systemImage:"exclamationmark.magnifyingglass") }
                 else if model.hits.isEmpty && !model.searching {
-                    ContentUnavailableView(model.query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Search this document" : "No matching text",systemImage:"doc.text.magnifyingglass",description:Text("Searches the PDF text layer. Scanned pages need OCR before they can be searched."))
+                    ContentUnavailableView(model.query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? L10n.text("Search this document") : L10n.text("No matching text"),systemImage:"doc.text.magnifyingglass",description:Text(L10n.text("Searches the PDF text layer. Scanned pages need OCR before they can be searched.")))
                 } else {
                     List(model.hits) { hit in
                         Button { model.select(hit); choose(); dismiss() } label: {
-                            VStack(alignment:.leading,spacing:6) { Text("Page \(hit.page+1)").font(.caption).foregroundStyle(.secondary); Text(hit.excerpt).font(.body).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading) }
+                            VStack(alignment:.leading,spacing:6) { Text(L10n.format("Page %lld", Int64(hit.page+1))).font(.caption).foregroundStyle(.secondary); Text(hit.excerpt).font(.body).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading) }
                         }
                     }.listStyle(.plain)
                 }

@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 final class OfflineLibraryModel: ObservableObject {
     @Published private(set) var local: [OfflineBook] = []
     @Published private(set) var cloud: [OfflineBook] = []
-    @Published private(set) var status = "Available offline on this iPad."
+    @Published private(set) var status = L10n.text("Available offline on this iPad.")
     @Published private(set) var preparing = Set<String>()
     @Published private(set) var errors: [String: String] = [:]
     private var account: LibraryAccount?
@@ -79,7 +79,7 @@ final class OfflineLibraryModel: ObservableObject {
         sharedFolder?.stopAccessingSecurityScopedResource()
         sharedFolder = nil
         guard let bookmark = UserDefaults.standard.data(forKey: "offline.sharedFolder") else {
-            status = "Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad."
+            status = L10n.text("Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad.")
             return
         }
         do {
@@ -93,14 +93,14 @@ final class OfflineLibraryModel: ObservableObject {
             }
             guard generation == current else { return }
             cloudRoot = folder.appendingPathComponent("LibraryOffline").appendingPathComponent(Self.key(account))
-            status = "iCloud shares copies. Offline access is prepared separately on each device."
+            status = L10n.text("iCloud shares copies. Offline access is prepared separately on each device.")
             startQuery()
             for record in local { publish(record) }
         } catch {
             sharedFolder?.stopAccessingSecurityScopedResource()
             sharedFolder = nil
             cloudRoot = nil
-            status = "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad."
+            status = L10n.text("Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad.")
         }
     }
 
@@ -115,11 +115,11 @@ final class OfflineLibraryModel: ObservableObject {
         let data = try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
         UserDefaults.standard.set(data, forKey: "offline.sharedFolder")
         if account != nil { reconnectCloud() }
-        else { status = "Shared folder selected. Connect to your library once to prepare books for offline access." }
+        else { status = L10n.text("Shared folder selected. Connect to your library once to prepare books for offline access.") }
     }
 
     /// 选择器拒绝或目录不适用时保留本机书籍，并显示可执行的恢复提示。
-    func folderSelectionFailed() { status = "Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad." }
+    func folderSelectionFailed() { status = L10n.text("Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad.") }
 
     /// 刷新本机目录，不要求登录或连接书库服务。
     func refresh() {
@@ -152,7 +152,7 @@ final class OfflineLibraryModel: ObservableObject {
     func remove(_ record: OfflineBook) {
         guard let account else { return }
         do { try Self.store(for: account).remove(book: record.book, format: record.format); refresh() }
-        catch { errors[record.id] = "Could not remove offline access on this iPad." }
+        catch { errors[record.id] = L10n.text("Could not remove offline access on this iPad.") }
     }
 
     /// 从云端取回文件，再复制到本机私有目录；只有本机校验完成才标记离线可用。
@@ -195,7 +195,7 @@ final class OfflineLibraryModel: ObservableObject {
                 refresh()
             } catch {
                 if generation == current && !Task.isCancelled {
-                    errors[record.id] = "Could not prepare offline access. Check iCloud and try again."
+                    errors[record.id] = L10n.text("Could not prepare offline access. Check iCloud and try again.")
                 }
             }
         }
@@ -243,7 +243,7 @@ final class OfflineLibraryModel: ObservableObject {
                     if let writeError { throw writeError }
                 }.value
             } catch {
-                if generation == current { status = "Available on this iPad. Could not save an iCloud copy; open Offline library to retry." }
+                if generation == current { status = L10n.text("Available on this iPad. Could not save an iCloud copy; open Offline library to retry.") }
             }
         }
     }
@@ -296,39 +296,39 @@ struct OfflineLibraryView: View {
             List {
                 Section {
                     Text(model.status).font(.subheadline).foregroundStyle(.secondary)
-                    Button("Choose iCloud Drive folder", systemImage: "icloud") { chooseFolder = true }
+                    Button(L10n.text("Choose iCloud Drive folder"), systemImage: "icloud") { chooseFolder = true }
                         .accessibilityIdentifier("chooseOfflineCloudFolder")
                 }
-                Section("On this iPad") {
+                Section(L10n.text("On this iPad")) {
                     ForEach(model.local) { record in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(record.book.title).font(.headline)
                             Text(record.book.authors).foregroundStyle(.secondary)
-                            Label("Available offline · \(record.format)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                            Label(L10n.format("Available offline · %@", record.format), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                             if let file = model.file(record) {
                                 if record.format == "PDF" {
-                                    Button("Open book") { preview = record }.accessibilityIdentifier("openOffline-\(record.format)")
+                                    Button(L10n.text("Open book")) { preview = record }.accessibilityIdentifier("openOffline-\(record.format)")
                                 } else {
-                                    Text("Export this format to open it in a compatible reader.")
+                                    Text(L10n.text("Export this format to open it in a compatible reader."))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                                ShareLink("Export file", item: file)
+                                ShareLink(L10n.text("Export file"), item: file)
                             }
-                            Button("Remove from this iPad", role: .destructive) { model.remove(record) }
+                            Button(L10n.text("Remove from this iPad"), role: .destructive) { model.remove(record) }
                                 .accessibilityIdentifier("removeOffline-\(record.format)")
                         }.padding(.vertical, 8)
                     }
-                    if model.local.isEmpty { Text("No books prepared for offline access yet.").foregroundStyle(.secondary) }
+                    if model.local.isEmpty { Text(L10n.text("No books prepared for offline access yet.")).foregroundStyle(.secondary) }
                 }
                 let localIDs = Set(model.local.map(\.id))
-                Section("In iCloud") {
+                Section(L10n.text("In iCloud")) {
                     ForEach(model.cloud.filter { !localIDs.contains($0.id) }) { record in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(record.book.title).font(.headline)
                             Text(record.book.authors).foregroundStyle(.secondary)
-                            Text("In iCloud · \(record.format)").foregroundStyle(.secondary)
-                            if model.preparing.contains(record.id) { ProgressView("Preparing offline access...") }
-                            else { Button("Make available offline") { model.prepare(record) } }
+                            Text(L10n.format("In iCloud · %@", record.format)).foregroundStyle(.secondary)
+                            if model.preparing.contains(record.id) { ProgressView(L10n.text("Preparing offline access...")) }
+                            else { Button(L10n.text("Make available offline")) { model.prepare(record) } }
                             if let error = model.errors[record.id] { Text(error).foregroundStyle(.red) }
                         }
                     }
@@ -337,8 +337,8 @@ struct OfflineLibraryView: View {
             // List 的默认按钮样式会将同一行内多个操作合并响应，阅读与移除必须独立命中。
             .buttonStyle(.borderless)
             .scrollContentBackground(.hidden).background(LibraryStyle.background)
-            .navigationTitle("Offline library")
-            .toolbar { Button("Done") { dismiss() } }
+            .navigationTitle(L10n.text("Offline library"))
+            .toolbar { Button(L10n.text("Done")) { dismiss() } }
             .fullScreenCover(item: $preview) { record in
                 if let file = model.file(record) { LibraryPDFReader(file: file, title: record.book.title, annotationContext: model.handwritingContext(record)) }
             }
@@ -400,23 +400,23 @@ struct LibraryPDFReader: View {
                                     VStack(spacing: 8) {
                                         if annotationContext != nil && handwriting.editing {
                                             HStack {
-                                                ColorPicker("Pen color", selection: $handwriting.color, supportsOpacity: false).labelsHidden()
-                                                Slider(value: $handwriting.width, in: 1...12) { Text("Pen width") }.frame(maxWidth: 180)
-                                                Text("\(Int(handwriting.width)) pt").font(.caption)
-                                                Toggle("Eraser", isOn: $handwriting.erasing).toggleStyle(.button)
-                                                Button("Clear page", role: .destructive) { confirmClear = true }
+                                                ColorPicker(L10n.text("Pen color"), selection: $handwriting.color, supportsOpacity: false).labelsHidden()
+                                                Slider(value: $handwriting.width, in: 1...12) { Text(L10n.text("Pen width")) }.frame(maxWidth: 180)
+                                                Text(L10n.format("%lld pt", Int64(handwriting.width))).font(.caption)
+                                                Toggle(L10n.text("Eraser"), isOn: $handwriting.erasing).toggleStyle(.button)
+                                                Button(L10n.text("Clear page"), role: .destructive) { confirmClear = true }
                                             }
                                         }
-                                        if annotationContext != nil && (handwriting.editing || handwriting.busy || handwriting.hasConflicts || handwriting.status != "Handwriting synced with Web.") {
+                                        if annotationContext != nil && (handwriting.editing || handwriting.busy || handwriting.hasConflicts || handwriting.status != L10n.text("Handwriting synced with Web.")) {
                                             Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
                                         }
-                                        if handwriting.hasConflicts { Button("Resolve handwriting conflict") { resolveConflict = true } }
+                                        if handwriting.hasConflicts { Button(L10n.text("Resolve handwriting conflict")) { resolveConflict = true } }
                                         HStack {
                                             if let page = reading.returnPage, !handwriting.editing {
-                                                Button("Back to page \(page)",systemImage:"arrow.uturn.backward") { reading.returnToPreviousPosition() }
+                                                Button(L10n.format("Back to page %lld", Int64(page)),systemImage:"arrow.uturn.backward") { reading.returnToPreviousPosition() }
                                                     .font(.caption).accessibilityIdentifier("pdfReturnToPosition")
                                             } else {
-                                                Text(handwriting.editing ? "Apple Pencil · switch to Read to browse" : (reading.layout == .continuous ? "Scroll to read" : "Swipe to turn pages"))
+                                                Text(handwriting.editing ? L10n.text("Apple Pencil · switch to Read to browse") : (reading.layout == .continuous ? L10n.text("Scroll to read") : L10n.text("Swipe to turn pages")))
                                                     .font(.caption).foregroundStyle(.secondary)
                                             }
                                             Spacer()
@@ -425,54 +425,54 @@ struct LibraryPDFReader: View {
                                             } label: {
                                                 Text("\(currentPage) / \(document.pageCount)").font(.subheadline.monospacedDigit())
                                             }
-                                            .accessibilityLabel("Go to page")
-                                            .accessibilityValue("\(currentPage) of \(document.pageCount)")
+                                            .accessibilityLabel(L10n.text("Go to page"))
+                                            .accessibilityValue(L10n.format("%lld of %lld", Int64(currentPage), Int64(document.pageCount)))
                                             .accessibilityIdentifier("pdfCurrentPage")
                                         }
                                     }.padding(.horizontal, 16).padding(.vertical, 10).background(.ultraThinMaterial)
                                 }
                             }
-                    } else { ProgressView("Opening PDF…") }
+                    } else { ProgressView(L10n.text("Opening PDF…")) }
 
                 } else {
-                    ContentUnavailableView("Could not open PDF", systemImage: "doc.text",
-                                           description: Text("The file may be damaged or password-protected."))
+                    ContentUnavailableView(L10n.text("Could not open PDF"), systemImage: "doc.text",
+                                           description: Text(L10n.text("The file may be damaged or password-protected.")))
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Contents and pages",systemImage:"list.bullet.rectangle") { navigation.tab = .contents; showNavigation = true }
+                    Button(L10n.text("Contents and pages"),systemImage:"list.bullet.rectangle") { navigation.tab = .contents; showNavigation = true }
                         .disabled(!reading.prepared).accessibilityIdentifier("pdfNavigation")
                     if annotationContext != nil {
-                        Button(handwriting.editing ? "Read" : "Annotate", systemImage: handwriting.editing ? "book" : "pencil.tip") {
+                        Button(handwriting.editing ? L10n.text("Read") : L10n.text("Annotate"), systemImage: handwriting.editing ? "book" : "pencil.tip") {
                             handwriting.flush(); reading.controlsVisible = true; handwriting.editing.toggle()
                         }.disabled(!handwriting.ready).accessibilityIdentifier("toggleHandwriting")
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Search PDF",systemImage:"magnifyingglass") { navigation.tab = .search; showNavigation = true }
+                    Button(L10n.text("Search PDF"),systemImage:"magnifyingglass") { navigation.tab = .search; showNavigation = true }
                         .disabled(!reading.prepared).accessibilityIdentifier("pdfSearch")
                     if annotationContext != nil {
-                        Button("Sync", systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize() } }
+                        Button(L10n.text("Sync"), systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize() } }
                             .disabled(!handwriting.canSync).accessibilityIdentifier("syncHandwriting")
                     }
                     Menu {
-                        Picker("Reading direction", selection: $reading.layout) {
-                            Text("Continuous scroll").tag(PDFReadingLayout.continuous)
-                            Text("Swipe pages").tag(PDFReadingLayout.pages)
+                        Picker(L10n.text("Reading direction"), selection: $reading.layout) {
+                            Text(L10n.text("Continuous scroll")).tag(PDFReadingLayout.continuous)
+                            Text(L10n.text("Swipe pages")).tag(PDFReadingLayout.pages)
                         }
-                        Picker("Page sizing", selection: $reading.fit) {
-                            Text("Fit width").tag(PDFReadingFit.width)
-                            Text("Fit page").tag(PDFReadingFit.page)
+                        Picker(L10n.text("Page sizing"), selection: $reading.fit) {
+                            Text(L10n.text("Fit width")).tag(PDFReadingFit.width)
+                            Text(L10n.text("Fit page")).tag(PDFReadingFit.page)
                         }
-                        Button(navigation.isBookmarked(currentPage-1) ? "Remove bookmark" : "Bookmark this page",systemImage:navigation.isBookmarked(currentPage-1) ? "bookmark.fill" : "bookmark") { navigation.toggleBookmark() }
-                        Button("Go to page", systemImage: "number") { pageEntry = String(currentPage); showPageJump = true }
-                        Button("Hide controls", systemImage: "arrow.up.left.and.arrow.down.right") { reading.controlsVisible = false }
+                        Button(navigation.isBookmarked(currentPage-1) ? L10n.text("Remove bookmark") : L10n.text("Bookmark this page"),systemImage:navigation.isBookmarked(currentPage-1) ? "bookmark.fill" : "bookmark") { navigation.toggleBookmark() }
+                        Button(L10n.text("Go to page"), systemImage: "number") { pageEntry = String(currentPage); showPageJump = true }
+                        Button(L10n.text("Hide controls"), systemImage: "arrow.up.left.and.arrow.down.right") { reading.controlsVisible = false }
                             .disabled(handwriting.editing)
-                    } label: { Label("Reading settings", systemImage: "slider.horizontal.3") }
+                    } label: { Label(L10n.text("Reading settings"), systemImage: "slider.horizontal.3") }
                     .accessibilityIdentifier("pdfReadingSettings")
-                    Button("Done") { reading.persist(); handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
+                    Button(L10n.text("Done")) { reading.persist(); handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
                 }
             }
             .toolbar(reading.controlsVisible ? .visible : .hidden, for: .navigationBar)
@@ -492,18 +492,18 @@ struct LibraryPDFReader: View {
             .sheet(isPresented: $showPageJump) {
                 NavigationStack {
                     Form {
-                        Section("Page number · 1–\(document?.pageCount ?? 0)") {
-                            TextField("Page", text: $pageEntry).keyboardType(.numberPad).accessibilityIdentifier("pdfPageEntry")
+                        Section(L10n.format("Page number · 1–%lld", Int64(document?.pageCount ?? 0))) {
+                            TextField(L10n.text("Page"), text: $pageEntry).keyboardType(.numberPad).accessibilityIdentifier("pdfPageEntry")
                             if PDFReadingState.pageNumber(pageEntry, pageCount: document?.pageCount ?? 0) == nil {
-                                Text("Enter a page within this document.").font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.text("Enter a page within this document.")).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
-                    .navigationTitle("Go to page").navigationBarTitleDisplayMode(.inline)
+                    .navigationTitle(L10n.text("Go to page")).navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPageJump = false } }
+                        ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { showPageJump = false } }
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("Go") {
+                            Button(L10n.text("Go")) {
                                 if let page = PDFReadingState.pageNumber(pageEntry, pageCount: document?.pageCount ?? 0) { reading.jump(page) }
                                 showPageJump = false
                             }.disabled(PDFReadingState.pageNumber(pageEntry, pageCount: document?.pageCount ?? 0) == nil)
@@ -511,12 +511,12 @@ struct LibraryPDFReader: View {
                     }
                 }.presentationDetents([.medium]).presentationDragIndicator(.visible)
             }
-            .confirmationDialog("Clear handwriting on this page?", isPresented: $confirmClear) {
-                Button("Clear page", role: .destructive) { handwriting.clear(currentPage - 1) }
+            .confirmationDialog(L10n.text("Clear handwriting on this page?"), isPresented: $confirmClear) {
+                Button(L10n.text("Clear page"), role: .destructive) { handwriting.clear(currentPage - 1) }
             }
-            .confirmationDialog("Choose which handwriting to publish. Recovery copies are kept.", isPresented: $resolveConflict) {
-                Button("Use server copy") { Task { await handwriting.resolveConflicts(keepLocal: false) } }
-                Button("Publish this iPad's copy", role: .destructive) { Task { await handwriting.resolveConflicts(keepLocal: true) } }
+            .confirmationDialog(L10n.text("Choose which handwriting to publish. Recovery copies are kept."), isPresented: $resolveConflict) {
+                Button(L10n.text("Use server copy")) { Task { await handwriting.resolveConflicts(keepLocal: false) } }
+                Button(L10n.text("Publish this iPad's copy"), role: .destructive) { Task { await handwriting.resolveConflicts(keepLocal: true) } }
             }
         }
         .tint(LibraryStyle.accent).preferredColorScheme(.dark)

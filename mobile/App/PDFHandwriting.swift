@@ -111,7 +111,7 @@ final class PDFHandwritingModel: ObservableObject {
     @Published var width = 3.0
     @Published private(set) var ready = false
     @Published private(set) var busy = false
-    @Published private(set) var status = "Loading handwriting…"
+    @Published private(set) var status = L10n.text("Loading handwriting…")
     @Published private(set) var generation = 0
     @Published private(set) var hasConflicts = false
     private(set) var version = ""
@@ -148,7 +148,7 @@ final class PDFHandwritingModel: ObservableObject {
     }
     func start() async {
         guard !started else { return }; started = true
-        guard let context else { status = "Handwriting needs a library identity."; return }
+        guard let context else { status = L10n.text("Handwriting needs a library identity."); return }
         do {
             let source = file
             version = try await Task.detached(priority: .utility) { try Self.hashFile(source) }.value
@@ -168,9 +168,9 @@ final class PDFHandwritingModel: ObservableObject {
                 } catch { damaged.insert(page) }
             }
             ready = true; generation += 1
-            status = damaged.isEmpty ? "Saved on this iPad. Tap Sync to update Web." : "A local page could not be loaded. Its file has been kept."
+            status = damaged.isEmpty ? L10n.text("Saved on this iPad. Tap Sync to update Web.") : L10n.text("A local page could not be loaded. Its file has been kept.")
             if context.client != nil { await synchronize() }
-        } catch { status = "Could not open handwriting storage. \(error.localizedDescription)" }
+        } catch { status = L10n.format("Could not open handwriting storage. %@", error.localizedDescription) }
     }
     func drawing(_ page: Int) -> PKDrawing { drawings[page] ?? PKDrawing() }
     func isEditable(_ page: Int) -> Bool { ready && !damaged.contains(page) }
@@ -192,8 +192,8 @@ final class PDFHandwritingModel: ObservableObject {
         let record = LocalHandwriting(revision: records[page]?.revision ?? 0, mutation: UUID().uuidString,
                                       geometry: geometry, drawing: data, svg: svg, dirty: true)
         do { try write(record, page: page); records[page] = record; persistedDrawings[page] = drawing; failedWrites.remove(page)
-            status = svg == nil ? "Drawing saved locally. SVG export needs retry." : "Saved on this iPad. Tap Sync to update Web."
-        } catch { failedWrites.insert(page); status = "Could not save handwriting. Keep this page open and retry." }
+            status = svg == nil ? L10n.text("Drawing saved locally. SVG export needs retry.") : L10n.text("Saved on this iPad. Tap Sync to update Web.")
+        } catch { failedWrites.insert(page); status = L10n.text("Could not save handwriting. Keep this page open and retry.") }
     }
     func flush() { for page in drawings.keys { saves[page]?.cancel(); commit(page) } }
     func clear(_ page: Int) {
@@ -216,7 +216,7 @@ final class PDFHandwritingModel: ObservableObject {
         guard canSync, let context, let client = context.client else { return }
         flush()
         guard failedWrites.isEmpty else { return }
-        busy = true; status = "Syncing handwriting…"
+        busy = true; status = L10n.text("Syncing handwriting…")
         defer { busy = false; hasConflicts = !conflicts.isEmpty }
         do {
             let remote = try await client.annotationDocument(bookID: context.book.id)
@@ -250,7 +250,7 @@ final class PDFHandwritingModel: ObservableObject {
                     if records[page]?.dirty != true { try adopt(envelope, page: page) }
                 }
             }
-            status = conflicts.isEmpty ? (records.values.contains(where: { $0.dirty }) ? "New local changes remain. Tap Sync again." : "Handwriting synced with Web.") : "Conflict: newer server handwriting exists. Your local copy is kept."
+            status = conflicts.isEmpty ? (records.values.contains(where: { $0.dirty }) ? L10n.text("New local changes remain. Tap Sync again.") : L10n.text("Handwriting synced with Web.")) : L10n.text("Conflict: newer server handwriting exists. Your local copy is kept.")
         } catch { status = error.localizedDescription }
     }
     #if DEBUG
@@ -276,7 +276,7 @@ final class PDFHandwritingModel: ObservableObject {
                 conflicts.removeValue(forKey: page)
             }
             hasConflicts = !conflicts.isEmpty; busy = false
-            if keepLocal { await synchronize() } else { status = "Server handwriting loaded. Local recovery copies kept." }
+            if keepLocal { await synchronize() } else { status = L10n.text("Server handwriting loaded. Local recovery copies kept.") }
         } catch { busy = false; status = error.localizedDescription }
     }
 }

@@ -13,15 +13,15 @@ final class LibraryPadUITests: XCTestCase {
     func testRememberLoginAcrossRelaunchAndForgetOnDisconnect() {
         let app = signInToFixture(arguments: ["--ui-remember-login", "--ui-reset-saved-login"])
         app.terminate()
-        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login"]
+        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login"] + ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.scrollViews["bookList"].waitForExistence(timeout: 20))
         app.terminate()
-        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login", "--ui-offline-only"]
+        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login", "--ui-offline-only"] + ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.buttons["reconnectSavedLogin"].waitForExistence(timeout: 20))
         app.terminate()
-        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login"]
+        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login"] + ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.scrollViews["bookList"].waitForExistence(timeout: 20))
         app.buttons["Account"].tap()
@@ -42,18 +42,19 @@ final class LibraryPadUITests: XCTestCase {
         if !smart.waitForExistence(timeout: 10) { app.buttons["Toggle Sidebar"].tap() }
         XCTAssertTrue(smart.waitForExistence(timeout: 10))
         smart.tap()
-        XCTAssertTrue(app.staticTexts["1 books"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1 book"].waitForExistence(timeout: 10))
         openFirstBook(app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let shelf = app.buttons["shelf-shelf-1"]
         XCTAssertTrue(shelf.waitForExistence(timeout: 10))
         shelf.tap()
-        XCTAssertTrue(app.staticTexts["1 books"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1 book"].waitForExistence(timeout: 10))
     }
 
     /// 空表单不可提交，完整填写后才允许登录。
     func testSignInRequiresAllFields() {
         let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let button = app.buttons["signInButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 10))
@@ -71,6 +72,7 @@ final class LibraryPadUITests: XCTestCase {
     /// 不安全的 HTTP 地址必须在联网前显示错误，并清空密码输入。
     func testHTTPAddressShowsErrorAndClearsPassword() {
         let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let server = app.textFields["serverAddress"]
         XCTAssertTrue(server.waitForExistence(timeout: 10))
@@ -90,6 +92,7 @@ final class LibraryPadUITests: XCTestCase {
     /// 横竖屏均保留可交互的地址输入，并将截图保存在 xcresult 中。
     func testLoginFormInPortraitAndLandscape() {
         let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             waitForOrientation(orientation, app: app)
@@ -355,7 +358,8 @@ final class LibraryPadUITests: XCTestCase {
     /// - Returns: 已打开离线书库的应用，不提交服务器凭据。
     private func openOfflineLibrary() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-library-fixture", "--ui-offline-only"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--ui-library-fixture", "--ui-offline-only"] + ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let offline = app.buttons["openOfflineLibrary"]
         XCTAssertTrue(offline.waitForExistence(timeout: 10))
@@ -384,7 +388,8 @@ final class LibraryPadUITests: XCTestCase {
     /// - Returns: 已完成登录并进入书库的应用对象。
     private func signInToFixture(empty: Bool = false, arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-library-fixture"] + (empty ? ["--ui-empty-library"] : []) + arguments
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--ui-library-fixture"] + (empty ? ["--ui-empty-library"] : []) + arguments + ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let server = app.textFields["serverAddress"]
         XCTAssertTrue(server.waitForExistence(timeout: 10))

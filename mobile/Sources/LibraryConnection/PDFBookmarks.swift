@@ -4,7 +4,15 @@ public struct PDFBookmark: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let location: PDFReadingLocation
     public var title: String
-    public init(id: UUID = UUID(), location: PDFReadingLocation, title: String) {
+    public var automaticTitle: Bool?
+    public var displayTitle: String {
+        if automaticTitle == true || (automaticTitle == nil && title == "Page \(location.page+1)") {
+            return L10n.format("Page %lld", Int64(location.page+1))
+        }
+        return title
+    }
+    public init(id: UUID = UUID(), location: PDFReadingLocation, title: String, automaticTitle: Bool? = false) {
+        self.automaticTitle = automaticTitle
         self.id = id; self.location = location; self.title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
     }
 }
@@ -25,7 +33,7 @@ public final class PDFBookmarkStore {
         var pages = Set<Int>(), ids = Set<UUID>()
         return bookmarks.filter { item in
             item.location.isValid(pageCount: pageCount) && !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pages.insert(item.location.page).inserted && ids.insert(item.id).inserted
-        }.prefix(1000).map { PDFBookmark(id: $0.id, location: $0.location, title: $0.title) }.sorted { $0.location.page < $1.location.page }
+        }.prefix(1000).map { PDFBookmark(id: $0.id, location: $0.location, title: $0.title, automaticTitle: $0.automaticTitle) }.sorted { $0.location.page < $1.location.page }
     }
 }
 /// A bounded, session-only return trail. Passive scrolling never adds entries.

@@ -17,8 +17,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var shelfError: String?
     @Published private(set) var isLoadingShelves = false
     var requestKey: String { (selectedShelf?.id ?? "all") + "\n" + search }
-    var navigationTitle: String { selectedShelf?.title ?? "Books" }
-    var countLabel: String { selectedShelf != nil && canLoadMore ? "\(total)+ books" : "\(total) books" }
+    var navigationTitle: String { selectedShelf?.title ?? L10n.text("Books") }
+    var countLabel: String { selectedShelf != nil && canLoadMore ? L10n.format("%lld+ books", Int64(total)) : L10n.books(total) }
 
     /// 切换范围时立即使旧请求失效，防止上一书架响应写进新列表。
     func selectShelf(_ shelf: LibraryShelf?) {
@@ -256,7 +256,7 @@ final class LibraryModel: ObservableObject {
             try downloadStore.remove(book: book, format: format)
             downloads[key] = .available
             offline.refresh()
-        } catch { downloads[key] = .failed("Could not remove the local file. Please try again.") }
+        } catch { downloads[key] = .failed(L10n.text("Could not remove the local file. Please try again.")) }
     }
 
     /// 只对认证失效执行退出，清空所有用户级缓存和旧请求编号。

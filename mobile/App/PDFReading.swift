@@ -89,7 +89,7 @@ final class ReadingPDFView: PDFView {
         reading = controller; controller.view = self
         chromeTap.cancelsTouchesInView = false; chromeTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         chromeTap.delegate = self; addGestureRecognizer(chromeTap)
-        accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Toggle reading controls", target: self, selector: #selector(accessibilityToggle))]
+        accessibilityCustomActions = [UIAccessibilityCustomAction(name: L10n.text("Toggle reading controls"), target: self, selector: #selector(accessibilityToggle))]
         if window != nil { didMoveToWindow() }
     }
     @objc private func accessibilityToggle() -> Bool { reading?.toggleControls(); return true }

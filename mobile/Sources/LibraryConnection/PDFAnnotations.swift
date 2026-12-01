@@ -45,9 +45,9 @@ public enum PDFAnnotationError: LocalizedError {
     case conflict(Int), differentPDF, invalidResponse
     public var errorDescription: String? {
         switch self {
-        case .conflict: return "Another copy has newer handwriting. Your changes are kept on this iPad."
-        case .differentPDF: return "This is a different PDF version. Handwriting is kept locally. Re-download the PDF from book details to sync."
-        case .invalidResponse: return "The annotation service returned an invalid response. Your changes are kept locally."
+        case .conflict: return L10n.text("Another copy has newer handwriting. Your changes are kept on this iPad.")
+        case .differentPDF: return L10n.text("This is a different PDF version. Handwriting is kept locally. Re-download the PDF from book details to sync.")
+        case .invalidResponse: return L10n.text("The annotation service returned an invalid response. Your changes are kept locally.")
         }
     }
 }

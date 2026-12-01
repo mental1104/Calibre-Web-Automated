@@ -91,6 +91,10 @@ final class LoginModel: ObservableObject {
     func start() async {
         guard !didStart else { return }; didStart = true
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-localization-preview") {
+            Task { await LocalizationDeviceCheck.run() }
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-device-check") {
             await Task { await runDeviceCheck() }.value
             return
@@ -246,7 +250,7 @@ final class LoginModel: ObservableObject {
                     try keychain.save(SavedLogin(address: result.server.absoluteString, username: result.username, password: submittedPassword))
                     savedLoginAvailable = true
                 }
-                catch { credentialWarning = "Signed in, but login information could not be saved. Please sign in again next time." }
+                catch { credentialWarning = L10n.text("Signed in, but login information could not be saved. Please sign in again next time.") }
             }
             client = connection
             account = result
@@ -255,9 +259,9 @@ final class LoginModel: ObservableObject {
         } catch {
             if remembersLogin, (error as? LoginError) == .rejected {
                 do { try keychain.clear(); savedLoginAvailable = false }
-                catch { credentialWarning = "Saved login information could not be removed." }
+                catch { credentialWarning = L10n.text("Saved login information could not be removed.") }
             }
-            errorMessage = (error as? LoginError)?.errorDescription ?? "Could not connect. Check the server address and your network."
+            errorMessage = (error as? LoginError)?.errorDescription ?? L10n.text("Could not connect. Check the server address and your network.")
         }
     }
 
@@ -265,7 +269,7 @@ final class LoginModel: ObservableObject {
     func disconnect() {
         if remembersLogin {
             do { try keychain.clear(); savedLoginAvailable = false }
-            catch { credentialWarning = "Saved login information could not be removed. Please try disconnecting again." }
+            catch { credentialWarning = L10n.text("Saved login information could not be removed. Please try disconnecting again.") }
         }
         clearSession()
     }

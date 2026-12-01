@@ -38,17 +38,17 @@ struct LibraryView: View {
                 bookGrid
                     .navigationTitle(model.navigationTitle)
                     .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title or author")
+                    .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.text("Title or author"))
                     .navigationDestination(for: LibraryBook.self) { book in
                         BookDetailPane(book: book, model: model, offline: offline)
                     }
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
-                                Button("Offline library") { showOffline = true }
-                                Button("Disconnect", role: .destructive, action: onDisconnect)
+                                Button(L10n.text("Offline library")) { showOffline = true }
+                                Button(L10n.text("Disconnect"), role: .destructive, action: onDisconnect)
                                     .accessibilityIdentifier("disconnectLibrary")
-                            } label: { Label("Account", systemImage: "person.crop.circle") }
+                            } label: { Label(L10n.text("Account"), systemImage: "person.crop.circle") }
                         }
                     }
             }
@@ -81,28 +81,28 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 28) {
                 LibraryBrand().padding(.top, 16)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("BROWSE").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
+                    Text(L10n.text("BROWSE")).font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
                     Button {
                         path = []
                         model.selectShelf(nil)
                         model.search = ""
                         compactColumn = .detail
                     } label: {
-                        Label("All books", systemImage: "books.vertical")
+                        Label(L10n.text("All books"), systemImage: "books.vertical")
                             .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                             .foregroundStyle(model.selectedShelf == nil ? LibraryStyle.accent : .primary)
                             .background(model.selectedShelf == nil ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
-                    Button("Offline library", systemImage: "arrow.down.circle") { showOffline = true }
+                    Button(L10n.text("Offline library"), systemImage: "arrow.down.circle") { showOffline = true }
                         .padding(14).accessibilityIdentifier("openOfflineLibrary")
                 }
-                shelfSection("SMART LISTS", items: model.smartLists, icon: "sparkles")
-                shelfSection("SHELVES", items: model.shelves, icon: "books.vertical")
-                if model.isLoadingShelves { ProgressView("Loading shelves...") }
+                shelfSection(L10n.text("SMART LISTS"), items: model.smartLists, icon: "sparkles")
+                shelfSection(L10n.text("SHELVES"), items: model.shelves, icon: "books.vertical")
+                if model.isLoadingShelves { ProgressView(L10n.text("Loading shelves...")) }
                 if let error = model.shelfError {
                     Text(error).font(.caption).foregroundStyle(.red).accessibilityIdentifier("shelfError")
                 }
-                Button("Refresh shelves", systemImage: "arrow.clockwise") { Task { await model.loadShelves() } }
+                Button(L10n.text("Refresh shelves"), systemImage: "arrow.clockwise") { Task { await model.loadShelves() } }
                     .font(.subheadline).disabled(model.isLoadingShelves)
             }.padding(20)
         }
@@ -118,7 +118,7 @@ struct LibraryView: View {
                             .lineLimit(2).textSelection(.enabled)
                     }
                 }
-                Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", action: onDisconnect)
+                Button(L10n.text("Disconnect"), systemImage: "rectangle.portrait.and.arrow.right", action: onDisconnect)
                     .font(.subheadline).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(LibraryStyle.sidebar)
         }
@@ -130,7 +130,7 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
             if items.isEmpty && !model.isLoadingShelves && model.shelfError == nil {
-                Text("No lists yet").font(.subheadline).foregroundStyle(.secondary)
+                Text(L10n.text("No lists yet")).font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(items) { shelf in
                 Button {
@@ -153,7 +153,7 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(model.search.isEmpty ? (model.selectedShelf?.title ?? "Your library") : "Search results")
+                    Text(model.search.isEmpty ? (model.selectedShelf?.title ?? L10n.text("Your library")) : L10n.text("Search results"))
                         .font(.system(.largeTitle, design: .serif).weight(.semibold))
                     HStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 2).fill(LibraryStyle.accent).frame(width: 20, height: 3)
@@ -173,19 +173,19 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(error, systemImage: "exclamationmark.circle")
                             .foregroundStyle(.red).accessibilityIdentifier("libraryError")
-                        Button("Retry") { Task { await model.retry() } }.buttonStyle(.bordered)
+                        Button(L10n.text("Retry")) { Task { await model.retry() } }.buttonStyle(.bordered)
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
                 }
-                if model.isLoading { ProgressView("Loading books...").frame(maxWidth: .infinity).padding() }
+                if model.isLoading { ProgressView(L10n.text("Loading books...")).frame(maxWidth: .infinity).padding() }
                 if model.canLoadMore {
-                    Button("Load more") { Task { await model.load(append: true) } }
+                    Button(L10n.text("Load more")) { Task { await model.load(append: true) } }
                         .buttonStyle(.bordered).controlSize(.large).frame(maxWidth: .infinity)
                         .disabled(model.isLoading).accessibilityIdentifier("loadMoreBooks")
                 }
                 if model.books.isEmpty && !model.isLoading && model.errorMessage == nil {
-                    ContentUnavailableView(model.search.isEmpty ? (model.selectedShelf == nil ? "Your library is empty" : "This list is empty") : "No matching books",
+                    ContentUnavailableView(model.search.isEmpty ? (model.selectedShelf == nil ? L10n.text("Your library is empty") : L10n.text("This list is empty")) : L10n.text("No matching books"),
                                            systemImage: "books.vertical",
-                                           description: Text(model.search.isEmpty ? "Books in this library will appear here." : "Try a different title or author."))
+                                           description: Text(model.search.isEmpty ? L10n.text("Books in this library will appear here.") : L10n.text("Try a different title or author.")))
                         .padding(.top, 40)
                 }
             }.padding(28).frame(maxWidth: 1200, alignment: .leading).frame(maxWidth: .infinity)
@@ -279,18 +279,18 @@ private struct BookDetailPane: View {
                         metadata
                     }
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
-                if isLoading { ProgressView("Loading details...").padding() }
+                if isLoading { ProgressView(L10n.text("Loading details...")).padding() }
                 if let errorMessage {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(errorMessage, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-                        Button("Retry") { Task { await load() } }.buttonStyle(.bordered)
+                        Button(L10n.text("Retry")) { Task { await load() } }.buttonStyle(.bordered)
                     }.padding(24).libraryPanel()
                 }
                 if let detail {
                     formats(detail)
                     if !detail.description.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            Label("Description", systemImage: "text.alignleft").font(.title3.bold())
+                            Label(L10n.text("Description"), systemImage: "text.alignleft").font(.title3.bold())
                             Text(detail.description).lineSpacing(6).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }.padding(24).libraryPanel()
@@ -310,7 +310,7 @@ private struct BookDetailPane: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Book details").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text("Book details")).navigationBarTitleDisplayMode(.inline)
         .task(id: book.id) {
             detail = nil
             errorMessage = nil
@@ -321,7 +321,7 @@ private struct BookDetailPane: View {
     /// 返回书名、作者与真实元数据，不添加尚未实现的阅读或编辑按钮。
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("IN YOUR LIBRARY").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(LibraryStyle.accent)
+            Text(L10n.text("IN YOUR LIBRARY")).font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(LibraryStyle.accent)
             Text(book.title).font(.system(.largeTitle, design: .serif).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detailTitle")
             Text(book.authors).font(.title3).foregroundStyle(.secondary)
@@ -341,7 +341,7 @@ private struct BookDetailPane: View {
     /// - Returns: 提供逐格式下载、进度、重试及本地文件导出的卡片。
     private func formats(_ detail: LibraryBookDetail) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label("Available formats", systemImage: "doc.on.doc").font(.title3.bold())
+            Label(L10n.text("Available formats"), systemImage: "doc.on.doc").font(.title3.bold())
             ForEach(detail.formats) { format in
                 VStack(alignment: .leading, spacing: 14) {
                   HStack(alignment: .center, spacing: 14) {
@@ -361,7 +361,7 @@ private struct BookDetailPane: View {
                   downloadControls(format)
                 }.padding(16).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
             }
-            if detail.formats.isEmpty { Text("No files available").foregroundStyle(.secondary) }
+            if detail.formats.isEmpty { Text(L10n.text("No files available")).foregroundStyle(.secondary) }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
     }
 
@@ -378,21 +378,21 @@ private struct BookDetailPane: View {
         switch model.downloadState(book: book, format: format.name) {
         case .available:
             if format.name.uppercased() == "PDF" {
-                Button("Read PDF", systemImage: "book") {
+                Button(L10n.text("Read PDF"), systemImage: "book") {
                     openPDFWhenReady = true
                     model.download(book: book, format: format)
                 }.buttonStyle(.borderedProminent).accessibilityIdentifier("read-PDF")
             }
-            Button("Make available offline", systemImage: "arrow.down.circle") { model.download(book: book, format: format) }
+            Button(L10n.text("Make available offline"), systemImage: "arrow.down.circle") { model.download(book: book, format: format) }
                 .buttonStyle(.bordered).accessibilityIdentifier("download-\(format.name)")
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: 10) {
                 if let expected = progress.expected, expected > 0 {
                     ProgressView(value: min(Double(progress.received) / Double(expected), 1))
                 } else { ProgressView() }
-                Text("Preparing offline access · \(ByteCountFormatter.string(fromByteCount: progress.received, countStyle: .file))")
+                Text(L10n.format("Preparing offline access · %@", ByteCountFormatter.string(fromByteCount: progress.received, countStyle: .file)))
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Cancel") {
+                Button(L10n.text("Cancel")) {
                     if format.name.uppercased() == "PDF" { openPDFWhenReady = false }
                     model.cancelDownload(book: book, format: format.name)
                 }
@@ -400,21 +400,21 @@ private struct BookDetailPane: View {
             }
         case .saved(let file):
             VStack(alignment: .leading, spacing: 12) {
-                Label("Available offline", systemImage: "checkmark.circle.fill")
+                Label(L10n.text("Available offline"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).accessibilityIdentifier("downloaded-\(format.name)")
                 if format.name.uppercased() == "PDF" {
-                    Button("Read PDF", systemImage: "book") { readingPDF = PDFReadingFile(url: file) }
+                    Button(L10n.text("Read PDF"), systemImage: "book") { readingPDF = PDFReadingFile(url: file) }
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("read-PDF")
                 }
-                ShareLink(item: file) { Label("Export file", systemImage: "square.and.arrow.up") }
+                ShareLink(item: file) { Label(L10n.text("Export file"), systemImage: "square.and.arrow.up") }
                     .accessibilityIdentifier("shareDownload-\(format.name)")
-                Button("Remove from this iPad", role: .destructive) { model.removeDownload(book: book, format: format.name) }
+                Button(L10n.text("Remove from this iPad"), role: .destructive) { model.removeDownload(book: book, format: format.name) }
                     .accessibilityIdentifier("removeDownload-\(format.name)")
             }
         case .failed(let message):
             VStack(alignment: .leading, spacing: 10) {
                 Text(message).font(.subheadline).foregroundStyle(.red).accessibilityIdentifier("downloadError-\(format.name)")
-                Button("Retry offline preparation") { model.download(book: book, format: format) }
+                Button(L10n.text("Retry offline preparation")) { model.download(book: book, format: format) }
                     .buttonStyle(.bordered).accessibilityIdentifier("download-\(format.name)")
             }
         }
@@ -424,7 +424,7 @@ private struct BookDetailPane: View {
     /// - Parameter format: 实际文件格式，字节数允许缺失。
     /// - Returns: 本地化文件大小或明确的缺失提示。
     private func formatSize(_ format: LibraryFormat) -> some View {
-        Text(format.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Size unavailable")
+        Text(format.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? L10n.text("Size unavailable"))
             .foregroundStyle(.secondary).accessibilityIdentifier("formatSize-\(format.name)")
     }
 
