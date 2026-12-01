@@ -52,3 +52,9 @@ This walkthrough found and fixed two issues missed by isolated fixtures: `/show/
 The browser was signed out. Web acceptance used the deployed reader HTML/static assets and exact authenticated API responses obtained by the iPad, replayed read-only on loopback; no account password or session cookie left the device. Two strokes, erasure, blank revision, hide/show and zoom were visibly checked. This does not claim an authenticated desktop-browser production session or physical Apple Pencil handwriting.
 
 An opt-in Debug `--live-annotation-experience` flag repeats the real-document walkthrough, uses separate local storage, and pauses at each stage for browser inspection. It writes test annotations to the signed-in account on an untouched page of book 138. Normal launch never runs it.
+
+## Build 13 touch crash fix
+
+A real Build 12 iPad crash (`LibraryPad-2026-12-01-210536.ips`) showed an unrecognized selector in `ReadingPDFView.gestureRecognizer(_:shouldReceive:)`. The subclass intercepted PDFKit gestures and called an optional delegate method on `PDFView` that was not implemented. Reader chrome taps now use a dedicated `UIGestureRecognizerDelegate` instance; PDFKit keeps its inherited touch behavior. The device regression verifies the subclass does not override that selector. `--ui-pen-touch-check` optionally holds the isolated reader fixture open for 60 seconds for actual touch acceptance before continuing the reading regression.
+
+On the connected iPad, the reported 880-page *Transactional Information Systems* was opened through its detail-page Pencil entry. Entering annotation mode twice, touching/dragging the page and returning to reading stayed alive in Build 13. This verifies UI touch handling; physical Apple Pencil strokes were not exercised.

@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import ObjectiveC
 import CryptoKit
 import LibraryConnection
 
@@ -64,6 +65,16 @@ final class PDFReadingController: ObservableObject {
 
 /// PDFKit remains responsible for rendering, selection, links, zoom and paging.
 /// Viewport anchors use crop-box coordinates; rebuilding the view is unnecessary when chrome changes.
+private final class PDFChromeTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    weak var pdfView: ReadingPDFView?
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let pdfView, !pdfView.isInMarkupMode, pdfView.currentSelection?.string?.isEmpty != false else { return false }
+        let point = touch.location(in: pdfView)
+        if let page = pdfView.page(for: point, nearest: false), page.annotation(at: pdfView.convert(point, to: page)) != nil { return false }
+        return true
+    }
+}
+
 final class ReadingPDFView: PDFView {
     weak var reading: PDFReadingController?
     private var previousSize = CGSize.zero
@@ -74,6 +85,7 @@ final class ReadingPDFView: PDFView {
     var isRestoring: Bool { reflowing }
     private var restoreGeneration = 0
     private var pendingAnchor: PDFReadingLocation?
+    private let chromeDelegate = PDFChromeTapDelegate()
     private lazy var chromeTap = UITapGestureRecognizer(target: self, action: #selector(tapped))
 
     override func didMoveToWindow() {
@@ -88,19 +100,12 @@ final class ReadingPDFView: PDFView {
         guard reading !== controller else { return }
         reading = controller; controller.view = self
         chromeTap.cancelsTouchesInView = false; chromeTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        chromeTap.delegate = self; addGestureRecognizer(chromeTap)
+        chromeDelegate.pdfView = self; chromeTap.delegate = chromeDelegate; addGestureRecognizer(chromeTap)
         accessibilityCustomActions = [UIAccessibilityCustomAction(name: L10n.text("Toggle reading controls"), target: self, selector: #selector(accessibilityToggle))]
         if window != nil { didMoveToWindow() }
     }
     @objc private func accessibilityToggle() -> Bool { reading?.toggleControls(); return true }
     @objc private func tapped() { reading?.toggleControls() }
-    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard gestureRecognizer === chromeTap else { return super.gestureRecognizer(gestureRecognizer, shouldReceive: touch) }
-        guard !isInMarkupMode, currentSelection?.string?.isEmpty != false else { return false }
-        let point = touch.location(in: self)
-        if let page = page(for: point, nearest: false), page.annotation(at: convert(point, to: page)) != nil { return false }
-        return true
-    }
     func apply(layout: PDFReadingLayout, fit: PDFReadingFit) {
         guard activeLayout != layout || activeFit != fit else { return }
         let anchor = activeLayout == nil ? reading?.restoredLocation : snapshot()
@@ -270,6 +275,10 @@ enum PDFReadingDeviceCheck {
             parent.present(hosting,animated:false); presented = hosting
             await settle()
             guard let view = reading.view else { throw PDFAnnotationError.invalidResponse }
+            // Regression: PDFView's optional touch delegate must stay inherited, not overridden.
+            let touchSelector = NSSelectorFromString("gestureRecognizer:shouldReceiveTouch:")
+            checks["reading.preservesPDFKitTouchDelegate"] = class_getInstanceMethod(ReadingPDFView.self, touchSelector) == class_getInstanceMethod(PDFView.self, touchSelector)
+            if ProcessInfo.processInfo.arguments.contains("--ui-pen-touch-check") { try await Task.sleep(for: .seconds(60)) }
             checkpoint("opened",reading)
             checks["reading.continuousDefault"] = view.displayMode == .singlePageContinuous && view.displayDirection == .vertical && !view.isUsingPageViewController
             checks["reading.widthFit"] = abs(view.scaleFactor * document.page(at:0)!.bounds(for:.cropBox).width - (view.bounds.width-16)) < 2
