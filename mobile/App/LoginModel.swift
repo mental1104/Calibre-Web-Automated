@@ -58,6 +58,7 @@ final class LoginModel: ObservableObject {
     @Published var credentialWarning: String?
     @Published private(set) var savedLoginAvailable = false
     private var didRestore = false
+    private var didStart = false
     private let keychain: LoginKeychain
     private let remembersLogin: Bool
 
@@ -88,6 +89,7 @@ final class LoginModel: ObservableObject {
 
     /// 正常启动恢复登录；Debug 真机检查使用独立钥匙串和固定虚构账号。
     func start() async {
+        guard !didStart else { return }; didStart = true
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-device-check") {
             await runDeviceCheck()
@@ -97,6 +99,9 @@ final class LoginModel: ObservableObject {
         await restoreAndSignIn()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-annotation-service-check") { await verifyAnnotationService() }
+        if ProcessInfo.processInfo.arguments.contains("--live-annotation-experience"), let client, let account {
+            Task { await LiveAnnotationExperience.run(client: client, account: account) }
+        }
         #endif
     }
 

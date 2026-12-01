@@ -408,6 +408,22 @@ public final class LibraryClient {
         return data
     }
 
+    #if DEBUG
+    public func experienceReaderHTML(bookID: Int) async throws -> Data {
+        let request = URLRequest(url: server.appendingPathComponent("read/\(bookID)/pdf"))
+        let (data, raw) = try await session.data(for: request)
+        guard let response = raw as? HTTPURLResponse, response.statusCode == 200,
+              response.url?.path == request.url?.path, response.mimeType == "text/html" else { throw LibraryReadError.invalidResponse }
+        return data
+    }
+    public func experiencePDFHeaders(bookID: Int) async throws -> [String: String] {
+        var request = URLRequest(url: server.appendingPathComponent("show/\(bookID)/pdf")); request.httpMethod = "HEAD"
+        let (_, raw) = try await session.data(for: request)
+        guard let response = raw as? HTTPURLResponse, response.statusCode == 200 else { throw LibraryReadError.invalidResponse }
+        return ["contentType": response.mimeType ?? "", "disposition": response.value(forHTTPHeaderField: "Content-Disposition") ?? ""]
+    }
+    #endif
+
     /// 清空本会话 Cookie 并取消请求；只清理当前客户端，不请求服务端 /logout。
     public func disconnect() {
         companionAuthorization = nil

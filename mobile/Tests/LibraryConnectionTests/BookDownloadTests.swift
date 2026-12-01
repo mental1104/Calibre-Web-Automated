@@ -48,6 +48,28 @@ final class BookDownloadTests: XCTestCase {
         await fulfillment(of: [complete], timeout: 2)
     }
 
+    /// Flask's original /show PDF response is inline (or may have its disposition removed by a proxy).
+    func testOriginalPDFAllowsInlineAndMissingDisposition() async throws {
+        for mode in [DownloadProtocol.Mode.inlinePDF, .noDisposition] {
+            DownloadProtocol.mode = mode
+            let file = try await client().download(book: book(), format: "PDF") { _ in }
+            XCTAssertEqual(try Data(contentsOf: file), DownloadProtocol.bytes)
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
+    func testOriginalPDFRejectsUnexpectedMIME() async throws {
+        DownloadProtocol.mode = .wrongSourceMIME
+        do { _ = try await client().download(book: book(), format: "PDF") { _ in }; XCTFail("Expected rejection") }
+        catch { XCTAssertEqual(error as? BookDownloadError, .invalidFile) }
+    }
+
+    func testExportStillRequiresAttachmentDisposition() async throws {
+        DownloadProtocol.mode = .inlinePDF
+        do { _ = try await client().download(book: book(), format: "EPUB") { _ in }; XCTFail("Expected rejection") }
+        catch { XCTAssertEqual(error as? BookDownloadError, .invalidFile) }
+    }
+
     /// 未声明长度仍可下载，进度保持未知总量而不是伪造百分比。
     func testUnknownLengthCanComplete() async throws {
         DownloadProtocol.mode = .unknownLength
@@ -169,7 +191,7 @@ final class BookDownloadTests: XCTestCase {
 
 /// 返回小型 PDF 字节或失败场景；waiting 保持请求活跃，交由客户端实际取消。
 private final class DownloadProtocol: URLProtocol {
-    enum Mode { case file, unknownLength, forbidden, expired, html, truncated, fakePDF, waiting }
+    enum Mode { case file, inlinePDF, noDisposition, wrongSourceMIME, unknownLength, forbidden, expired, html, truncated, fakePDF, waiting }
     static var mode = Mode.file
     static var requestObserver: ((URLRequest) -> Void)?
     static let bytes = Data(("%PDF-1.7\n" + String(repeating: "book-data\n", count: 200) + "%%EOF\n").utf8)
@@ -192,6 +214,9 @@ private final class DownloadProtocol: URLProtocol {
         let status = mode == .forbidden ? 403 : mode == .expired ? 401 : 200
         let bytes = mode == .html || mode == .fakePDF ? Data("<html>Sign in</html>".utf8) : Self.bytes
         var headers = ["Content-Type": mode == .html ? "text/html" : "application/pdf", "Content-Disposition": "attachment; filename=book.pdf"]
+        if mode == .inlinePDF { headers["Content-Disposition"] = "inline; filename=book.pdf" }
+        if mode == .noDisposition { headers.removeValue(forKey: "Content-Disposition") }
+        if mode == .wrongSourceMIME { headers["Content-Type"] = "application/octet-stream" }
         if mode != .unknownLength { headers["Content-Length"] = String(bytes.count + (mode == .truncated ? 20 : 0)) }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

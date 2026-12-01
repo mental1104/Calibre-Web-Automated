@@ -28,16 +28,27 @@ PencilKit content is limited to its iPadOS 17 content version. The solid-pen exp
 
 ## Verification and limits
 
-- 34 Swift connection/download tests passed, including original PDF endpoint, CSRF, conflicts and changed-file errors.
+- 37 Swift connection/download tests passed, including original PDF endpoint, CSRF, conflicts and changed-file errors.
 - 13 server behavioral tests passed locally and in the production image's Python runtime, with synthetic PDFs and isolated SQLite stores. They cover ownership, access, replacement, geometry, atomic publication, interruption, retries, concurrency, clear and SVG safety.
-- 12 physical-iPad application checks passed for editable restoration, page isolation, crop/rotation geometry, portrait/landscape/zoom alignment, clear, input hit-testing in markup/read modes and unchanged original bytes. These are application-owned checks with synthetic strokes; physical Apple Pencil gestures are not covered.
+- 13 physical-iPad application checks passed for editable restoration, page isolation, crop/rotation geometry, portrait/landscape/zoom alignment, clear, input hit-testing in markup/read modes and unchanged original bytes. These are application-owned checks with synthetic strokes; physical Apple Pencil gestures are not covered.
 - Actual iPad PencilKit output versus SVG rasterization: approximately 97.46% ink intersection-over-union at the recorded threshold. All six sampled widths matched; the erased band had zero residual ink in both outputs.
 - Browser acceptance used the real PDF.js viewer and API contract in a loopback-only fixture server. SVG revision display, hide/show, scale, rotation, original text selection and clearing to revision 2 passed, without page errors.
 
-Issue #2's complete physical Apple Pencil user story remains to be exercised by the user. No real user's annotations were created or overwritten by acceptance tests.
+Issue #2's complete physical Apple Pencil user story remains to be exercised by the user. The original isolated acceptance did not write real-user annotations. The later requested real-document walkthrough is recorded below.
 
 ## Deployment and rollback
 
 The existing pinned CWA image is retained. Compose adds read-only bindings for the API/store, registration, PDF template and SVG overlay module. Runtime annotation data stays in the existing /config mount. The deployment backs up the previous service Compose file and app database under the user's Backup directory. To roll back, restore the saved service Compose file and recreate only calibre-web-automated using the Homelab maintenance entry point; retain the annotation SQLite file for recovery. No whole-stack restart, image update, PDF modification or library migration is required.
 
-Live deployment verification: the pinned-image service is healthy; anonymous annotation access returns 401. The installed iPad connected with its saved account and passed seven live checks, including session/CSRF transport, file identity and rejection of an impossible file version. The live revision count stayed zero; no real-user annotation was created.
+Live deployment verification: the pinned-image service is healthy; anonymous annotation access returns 401. The installed iPad connected with its saved account and passed seven live checks, including session/CSRF transport, file identity and rejection of an impossible file version. That initial live check kept the revision count at zero. The later explicitly requested real-document walkthrough below created and cleared test revisions.
+
+
+## Real document walkthrough (2026-12-01)
+
+The installed build used the saved iPad account to download and read Calibre book 138, *The C Programming Language, Second Edition* (251 pages). Programmatic PencilKit strokes were placed through the actual reader's overlay, published to the deployed API, erased and cleared through new revisions. The original PDF SHA-256 and selectable page text stayed unchanged. Only test strokes on previously untouched pages were created; their latest revisions are blank, and history is retained.
+
+This walkthrough found and fixed two issues missed by isolated fixtures: `/show/<id>/pdf` returns inline PDF content (the client must allow it while still rejecting HTML/JSON and non-PDF MIME types), and PDFKit can reposition the page controller after the overlay is created (canvas geometry must be recomputed after reader layout). The complete navigation-bar reader now has a device regression check, in addition to crop/rotation/zoom checks.
+
+The browser was signed out. Web acceptance used the deployed reader HTML/static assets and exact authenticated API responses obtained by the iPad, replayed read-only on loopback; no account password or session cookie left the device. Two strokes, erasure, blank revision, hide/show and zoom were visibly checked. This does not claim an authenticated desktop-browser production session or physical Apple Pencil handwriting.
+
+An opt-in Debug `--live-annotation-experience` flag repeats the real-document walkthrough, uses separate local storage, and pauses at each stage for browser inspection. It writes test annotations to the signed-in account on an untouched page of book 138. Normal launch never runs it.

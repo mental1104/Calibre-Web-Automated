@@ -374,10 +374,10 @@ struct LibraryPDFReader: View {
     let title: String
     @Environment(\.dismiss) private var dismiss
 
-    init(file: URL, title: String, annotationContext: PDFAnnotationContext? = nil) {
-        let document = PDFDocument(url: file)
+    init(file: URL, title: String, annotationContext: PDFAnnotationContext? = nil, annotationModel: PDFHandwritingModel? = nil) {
+        let document = annotationModel?.document ?? PDFDocument(url: file)
         _document = State(initialValue: document)
-        _handwriting = StateObject(wrappedValue: PDFHandwritingModel(document: document ?? PDFDocument(), file: file, context: annotationContext))
+        _handwriting = StateObject(wrappedValue: annotationModel ?? PDFHandwritingModel(document: document ?? PDFDocument(), file: file, context: annotationContext))
         self.annotationContext = annotationContext
         self.title = title
     }
@@ -464,6 +464,9 @@ final class ReadingPDFView: PDFView {
             autoScales = true
             if let page { go(to: page) }
         }
+        // PDFKit can position its page controller after creating the overlay.
+        // Recompute against the final view hierarchy, including navigation bars.
+        (pageOverlayViewProvider as? HandwritingOverlayProvider)?.layoutOverlays()
     }
 }
 

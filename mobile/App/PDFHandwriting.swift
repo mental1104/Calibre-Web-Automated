@@ -288,6 +288,7 @@ final class HandwritingPageOverlay: UIView {
         backgroundColor = .clear
         canvas.backgroundColor = .clear; canvas.isOpaque = false
         canvas.drawingPolicy = .pencilOnly; canvas.maximumSupportedContentVersion = .version2; canvas.isScrollEnabled = false
+        canvas.contentInsetAdjustmentBehavior = .never
         canvas.contentInset = .zero
         canvas.contentSize = CGSize(width: geometry.width, height: geometry.height)
         addSubview(canvas)
@@ -335,6 +336,10 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
         overlay.canvas.tool = model.tool
         overlay.isUserInteractionEnabled = model.editing && !model.busy && model.isEditable(page)
         applying = false
+        overlay.setNeedsLayout()
+    }
+    func layoutOverlays() {
+        for overlay in overlays.values { overlay.setNeedsLayout(); overlay.layoutIfNeeded() }
     }
     func update() { for (page, overlay) in overlays { configure(overlay, page: page) } }
     #if DEBUG
@@ -347,7 +352,6 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
     }
     func alignmentError(_ index: Int) -> CGFloat? {
         guard let overlay = overlays[index], let view = overlay.pdfView, let page = overlay.page else { return nil }
-        overlay.setNeedsLayout(); overlay.layoutIfNeeded()
         let box = overlay.geometry.crop_box
         let canonical = [CGPoint.zero, CGPoint(x: overlay.geometry.width, y: 0), CGPoint(x: 0, y: overlay.geometry.height)]
         let pdf = [CGPoint(x: box[0], y: box[3]), CGPoint(x: box[2], y: box[3]), CGPoint(x: box[0], y: box[1])]
@@ -438,6 +442,20 @@ enum HandwritingDeviceCheck {
                 await settle()
                 checks["annotations.zoomAlignment"] = (provider.alignmentError(0) ?? 999) < 0.5
             } else { checks["annotations.window"] = false }
+            // Exercise the complete SwiftUI reader with its navigation and bottom bars.
+            // The standalone PDFView checks above cannot reveal a late page-controller offset.
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+               let parent = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController {
+                let hosting = UIHostingController(rootView: LibraryPDFReader(file: file, title: "Annotation layout check", annotationContext: context, annotationModel: restored))
+                hosting.modalPresentationStyle = .fullScreen
+                parent.present(hosting, animated: false)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+                let view = descendants(hosting.view).compactMap { $0 as? ReadingPDFView }.first
+                let provider = view?.pageOverlayViewProvider as? HandwritingOverlayProvider
+                checks["annotations.navigationLayout"] = (provider?.alignmentError(0) ?? 999) < 0.5
+                hosting.dismiss(animated: false)
+            } else { checks["annotations.navigationLayout"] = false }
             restored.clear(0)
             let cleared = PDFHandwritingModel(document: document, file: file, context: context)
             await cleared.start()
@@ -445,6 +463,212 @@ enum HandwritingDeviceCheck {
             checks["annotations.originalPDFUnchanged"] = try PDFHandwritingModel.hashFile(file) == sourceHash
         } catch { checks["annotations.completed"] = false }
         return checks
+    }
+}
+#endif
+
+#if DEBUG
+/// An opt-in walkthrough on an untouched page of a real library PDF. No credentials are exported.
+@MainActor
+enum LiveAnnotationExperience {
+    static func run(client: LibraryClient, account: LibraryAccount) async {
+        let manager = FileManager.default
+        let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("real-annotation-experience")
+        var state: [String: Any] = ["phase": "starting", "physicalPencilExercised": false]
+        var lastRevision = 0
+        var chosenPage = 20
+        var selected: LibraryBook?
+        var version = ""
+        var temporary: URL?
+        var controller: UIViewController?
+        var model: PDFHandwritingModel?
+        func saveState(_ phase: String) {
+            state["phase"] = phase
+            if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys, .prettyPrinted]) {
+                try? data.write(to: root.appendingPathComponent("state.json"), options: .atomic)
+            }
+        }
+        func pause(_ stage: Int) async {
+            let signal = root.appendingPathComponent("advance-\(stage).json")
+            for _ in 0..<360 {
+                if manager.fileExists(atPath: signal.path) { return }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        func settle() async { try? await Task.sleep(nanoseconds: 800_000_000) }
+        func allViews(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(allViews) }
+        func capture(_ name: String) {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+                  let window = scene.windows.first(where: { $0.isKeyWindow }) else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            try? image.pngData()?.write(to: root.appendingPathComponent(name), options: .atomic)
+        }
+        do {
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            for stage in 1...3 {
+                let signal = root.appendingPathComponent("advance-\(stage).json")
+                if manager.fileExists(atPath: signal.path) { try manager.removeItem(at: signal) }
+            }
+            saveState("selecting-document")
+            let books = try await client.books(query: "The C Programming Language", limit: 30)
+            guard let book = books.rows.first(where: { $0.id == 138 }) else { throw LibraryReadError.missingBook }
+            selected = book
+            let metadata = try await client.annotationDocument(bookID: book.id)
+            version = metadata.file_version
+            state["bookID"] = book.id; state["title"] = book.title; state["pageCount"] = metadata.page_count
+            state["sourceHeaders"] = try await client.experiencePDFHeaders(bookID: book.id)
+            guard metadata.page_count > chosenPage else { throw PDFAnnotationError.invalidResponse }
+            var pristine = false
+            for page in chosenPage..<min(chosenPage+10, metadata.page_count) {
+                let envelope = try await client.annotationPage(bookID: book.id, version: version, page: page)
+                if envelope.revision == 0 && envelope.drawing.isEmpty { chosenPage = page; pristine = true; break }
+            }
+            guard pristine else { throw PDFAnnotationError.invalidResponse }
+            state["page"] = chosenPage + 1
+            saveState("downloading-original-pdf")
+            let downloaded = try await client.download(book: book, format: "PDF") { _ in }
+            temporary = downloaded
+            guard try PDFHandwritingModel.hashFile(downloaded) == version else { throw PDFAnnotationError.differentPDF }
+            let file = root.appendingPathComponent("book.pdf")
+            if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
+            try manager.copyItem(at: downloaded, to: file)
+            try Data(try await client.experienceReaderHTML(bookID: book.id)).write(to: root.appendingPathComponent("reader.html"))
+            guard let document = PDFDocument(url: file), !document.isLocked else { throw BookDownloadError.invalidFile }
+            state["downloadAndOriginalHash"] = true
+            state["pageHasSelectableText"] = !(document.page(at: chosenPage)?.string?.isEmpty ?? true)
+            let context = PDFAnnotationContext(book: book, server: account.server,
+                                               username: account.username + "|isolated-live-experience|" + UUID().uuidString, client: client)
+            let handwriting = PDFHandwritingModel(document: document, file: file, context: context)
+            model = handwriting
+            await handwriting.start()
+            state["modelReady"] = handwriting.ready; state["modelStatus"] = handwriting.status
+            state["initialLocalStrokes"] = handwriting.drawing(chosenPage).strokes.count
+            saveState("opening-real-reader")
+            guard handwriting.ready, handwriting.drawing(chosenPage).strokes.isEmpty else { throw PDFAnnotationError.invalidResponse }
+            let reader = LibraryPDFReader(file: file, title: book.title, annotationContext: context, annotationModel: handwriting)
+            let hosting = UIHostingController(rootView: reader)
+            hosting.modalPresentationStyle = .fullScreen
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+                  let parent = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { throw PDFAnnotationError.invalidResponse }
+            parent.present(hosting, animated: false); controller = hosting
+            await settle()
+            state["readerPresented"] = hosting.presentingViewController != nil
+            state["readerViewCount"] = allViews(hosting.view).count
+            saveState("locating-reader-canvas")
+            guard let pdfView = allViews(hosting.view).compactMap({ $0 as? ReadingPDFView }).first else { throw PDFAnnotationError.invalidResponse }
+            pdfView.go(to: document.page(at: chosenPage)!)
+            await settle()
+            handwriting.editing = true
+            await settle()
+            var targetOverlay: HandwritingPageOverlay?
+            for _ in 0..<12 {
+                targetOverlay = allViews(hosting.view).compactMap({ $0 as? HandwritingPageOverlay }).first(where: { $0.canvas.tag == chosenPage })
+                if targetOverlay != nil { break }
+                await settle()
+            }
+            state["overlayPages"] = allViews(hosting.view).compactMap({ $0 as? HandwritingPageOverlay }).map { $0.canvas.tag }
+            state["visiblePage"] = pdfView.currentPage.map { pdfView.document?.index(for: $0) ?? -1 } ?? -1
+            state["providerInstalled"] = pdfView.pageOverlayViewProvider != nil
+            guard let overlay = targetOverlay else { throw PDFAnnotationError.invalidResponse }
+            state["actualReaderOnTargetPage"] = pdfView.currentPage.map { pdfView.document?.index(for: $0) == chosenPage } ?? false
+            state["markupInputEnabled"] = pdfView.isInMarkupMode && overlay.isUserInteractionEnabled
+            let geometry = handwriting.geometry(chosenPage)
+            let w = geometry.width, h = geometry.height
+            func stroke(_ positions: [CGPoint], color: UIColor, width: Double, mask: UIBezierPath? = nil) -> PKStroke {
+                let points = positions.enumerated().map { index, point in
+                    PKStrokePoint(location: point, timeOffset: Double(index)*0.05,
+                                  size: CGSize(width: width, height: width), opacity: 1, force: 1, azimuth: 0, altitude: .pi/2)
+                }
+                return PKStroke(ink: PKInk(.pen, color: color), path: PKStrokePath(controlPoints: points, creationDate: Date()), transform: .identity, mask: mask)
+            }
+            let underline = (0...20).map { value in CGPoint(x: w*(0.12+Double(value)*0.027), y: h*0.12 + sin(Double(value)*0.4)*2) }
+            let circle = (0...36).map { value in CGPoint(x: w*0.5 + cos(Double(value)*2 * .pi/36)*w*0.15, y: h*0.32 + sin(Double(value)*2 * .pi/36)*h*0.055) }
+            let red = stroke(underline, color: .red, width: 4)
+            let blue = stroke(circle, color: .blue, width: 3)
+            saveState("injecting-strokes")
+            overlay.canvas.drawing = PKDrawing(strokes: [red,blue])
+            await settle(); handwriting.flush()
+            state["injectedLocalStrokes"] = handwriting.drawing(chosenPage).strokes.count
+            saveState("checking-injected-strokes")
+            guard handwriting.drawing(chosenPage).strokes.count == 2 else { throw PDFAnnotationError.invalidResponse }
+            await handwriting.synchronize()
+            func exportStage(_ stage: Int) async throws -> PDFAnnotationEnvelope {
+                let envelope = try await client.annotationPage(bookID: book.id, version: version, page: chosenPage)
+                let index = try await client.annotationIndex(bookID: book.id, version: version)
+                let pages = try JSONSerialization.jsonObject(with: JSONEncoder().encode(metadata.pages))
+                let meta: [String: Any] = ["book_uuid": metadata.book_uuid, "file_version": version, "page_count": metadata.page_count, "pages": pages]
+                try JSONSerialization.data(withJSONObject: meta).write(to: root.appendingPathComponent("metadata.json"), options: .atomic)
+                let listing: [String: Any] = ["pages": index.pages.map { ["page":$0.page,"revision":$0.revision] }]
+                try JSONSerialization.data(withJSONObject: listing).write(to: root.appendingPathComponent("stage-\(stage)-index.json"), options: .atomic)
+                try JSONEncoder().encode(envelope).write(to: root.appendingPathComponent("stage-\(stage)-page.json"), options: .atomic)
+                capture("ipad-stage-\(stage).png")
+                let diagnostic = allViews(overlay).map { "\(type(of:$0)) frame=\($0.frame) bounds=\($0.bounds)" }.joined(separator: "\n")
+                try diagnostic.write(to: root.appendingPathComponent("overlay-layout.txt"), atomically: true, encoding: .utf8)
+                state["canvasOffset"] = "\(overlay.canvas.contentOffset)"
+                state["canvasInset"] = "\(overlay.canvas.adjustedContentInset)"
+                state["overlayFrame"] = "\(overlay.frame)"
+                state["overlayBounds"] = "\(overlay.bounds)"
+                state["canvasTransform"] = "\(overlay.canvas.transform)"
+                state["canvasCenterInPDF"] = "\(overlay.canvas.convert(CGPoint(x:w*0.5,y:h*0.32),to:pdfView))"
+                state["expectedCenterInPDF"] = "\(pdfView.convert(CGPoint(x:geometry.crop_box[0]+w*0.5,y:geometry.crop_box[3]-h*0.32),from:document.page(at:chosenPage)!))"
+                return envelope
+            }
+            saveState("exporting-first-sync")
+            let first = try await exportStage(1)
+            state["observedRevision"] = first.revision
+            state["observedServerStrokes"] = try PKDrawing(data: first.drawing).strokes.count
+            saveState("checking-first-sync")
+            guard first.revision == 1, (try PKDrawing(data: first.drawing)).strokes.count == 2 else { throw PDFAnnotationError.invalidResponse }
+            lastRevision = first.revision
+            state["firstSyncRevision"] = first.revision; state["twoStrokesReachedServer"] = true
+            handwriting.editing = false
+            let unchangedLocal = handwriting.drawing(chosenPage).dataRepresentation()
+            saveState("stage-1-ready"); await pause(1)
+            guard handwriting.drawing(chosenPage).dataRepresentation() == unchangedLocal,
+                  try await client.annotationPage(bookID: book.id, version: version, page: chosenPage).revision == lastRevision else { throw PDFAnnotationError.conflict(lastRevision) }
+            let mask = UIBezierPath(rect: CGRect(x: 0, y: 0, width: w, height: h))
+            mask.append(UIBezierPath(rect: CGRect(x: w*0.37, y: h*0.08, width: w*0.07, height: h*0.08)))
+            mask.usesEvenOddFillRule = true
+            let erased = PKStroke(ink: red.ink, path: red.path, transform: red.transform, mask: mask)
+            overlay.canvas.drawing = PKDrawing(strokes: [erased,blue])
+            await settle(); handwriting.flush(); await handwriting.synchronize()
+            let second = try await exportStage(2)
+            guard second.revision == 2, (try PKDrawing(data: second.drawing)).strokes.first?.mask != nil else { throw PDFAnnotationError.invalidResponse }
+            lastRevision = second.revision
+            state["eraseSyncRevision"] = second.revision; state["editableMaskReachedServer"] = true
+            let expectedSecond = handwriting.drawing(chosenPage).dataRepresentation()
+            saveState("stage-2-ready"); await pause(2)
+            guard handwriting.drawing(chosenPage).dataRepresentation() == expectedSecond,
+                  try await client.annotationPage(bookID: book.id, version: version, page: chosenPage).revision == lastRevision else { throw PDFAnnotationError.conflict(lastRevision) }
+            handwriting.clear(chosenPage); await handwriting.synchronize()
+            let third = try await exportStage(3)
+            guard third.revision == 3, (try PKDrawing(data: third.drawing)).strokes.isEmpty, !third.svg.contains("<path") else { throw PDFAnnotationError.invalidResponse }
+            lastRevision = third.revision
+            state["clearSyncRevision"] = third.revision; state["testInkCleared"] = true
+            state["originalPDFUnchanged"] = try PDFHandwritingModel.hashFile(file) == version
+            state["pageTextStillSelectable"] = !(document.page(at: chosenPage)?.string?.isEmpty ?? true)
+            saveState("stage-3-ready"); await pause(3)
+            hosting.dismiss(animated: false); await settle()
+            let normalContext = PDFAnnotationContext(book: book, server: account.server, username: account.username, client: client)
+            let normalReader = UIHostingController(rootView: LibraryPDFReader(file: file, title: book.title, annotationContext: normalContext))
+            normalReader.modalPresentationStyle = .fullScreen
+            parent.present(normalReader, animated: false); controller = normalReader
+            await settle()
+            if let view = allViews(normalReader.view).compactMap({ $0 as? ReadingPDFView }).first, let page = view.document?.page(at: chosenPage) { view.go(to: page) }
+            saveState("complete")
+        } catch {
+            state["error"] = error.localizedDescription
+            capture("failure.png")
+            // Never overwrite a concurrent edit. Recovery is restricted to our known last revision.
+            if let selected, !version.isEmpty, lastRevision > 0, let model,
+               let latest = try? await client.annotationPage(bookID: selected.id, version: version, page: chosenPage), latest.revision == lastRevision {
+                model.clear(chosenPage); await model.synchronize()
+                state["cleanupAttempted"] = true
+            }
+            controller?.dismiss(animated: false)
+            saveState("failed")
+        }
+        if let temporary { try? manager.removeItem(at: temporary) }
     }
 }
 #endif
