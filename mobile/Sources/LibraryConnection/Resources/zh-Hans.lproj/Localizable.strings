@@ -16,6 +16,7 @@
 "All books" = "全部图书";
 "Annotate" = "批注";
 "Another copy has newer handwriting. Your changes are kept on this iPad." = "其他副本中有更新的批注，你的修改已保留在此 iPad。";
+"Another device changed this highlight. Your local copy is kept." = "其他设备修改了这条高亮，本机副本已保留。";
 "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept." = "Apple Pencil 批注需要 PDF。请先在云端转换，原 EPUB 文件会保留。";
 "Apple Pencil · switch to Read to browse" = "使用 Apple Pencil 书写，切换到“阅读”以浏览";
 "Available formats" = "可用格式";
@@ -57,6 +58,7 @@
 "Could not connect. Check the server address and your network." = "无法连接，请检查服务器地址和网络。";
 "Could not open PDF" = "无法打开 PDF";
 "Could not open handwriting storage. %@" = "无法打开批注存储。%@";
+"Could not open this EPUB or its highlights." = "无法打开这本 EPUB 或其高亮记录。";
 "Could not prepare offline access. Check iCloud and try again." = "无法下载离线图书，请检查 iCloud 后重试。";
 "Could not remove offline access on this iPad." = "无法从此 iPad 移除离线图书。";
 "Could not remove the local file. Please try again." = "无法移除本机文件，请重试。";
@@ -105,6 +107,7 @@
 "Offline library" = "离线书库";
 "On this iPad" = "在此 iPad 上";
 "Open book" = "打开图书";
+"Opening EPUB..." = "正在打开 EPUB…";
 "Opening PDF…" = "正在打开 PDF…";
 "PDF is ready for reading and annotation." = "PDF 已就绪，可以开始阅读与批注。";
 "Page" = "页码";
@@ -115,11 +118,13 @@
 "Password" = "密码";
 "Pen color" = "笔迹颜色";
 "Pen width" = "笔迹粗细";
+"Pencil handwriting" = "Pencil 手写批注";
 "Preparing offline access · %@" = "正在下载离线图书 · %@";
 "Preparing offline access..." = "正在下载离线图书…";
 "Publish this iPad's copy" = "同步此 iPad 的版本";
 "Queued" = "等待中";
 "Read" = "阅读";
+"Read EPUB and highlight" = "阅读 EPUB 与文字高亮";
 "Read PDF" = "阅读 PDF";
 "Read and annotate" = "阅读与批注";
 "Reading direction" = "阅读方式";
@@ -172,6 +177,7 @@
 "The library server is unavailable. Try again later." = "书库服务器暂时不可用，请稍后重试。";
 "The server did not return a valid authenticated library response." = "服务器未返回有效的已登录书库响应。";
 "The server did not return a valid book file." = "服务器未返回有效的图书文件。";
+"This EPUB differs from the library copy. Re-download it to sync highlights. Local highlights are kept." = "此 EPUB 与书库中的版本不同。请重新下载以同步高亮，本机高亮会保留。";
 "This PDF could not be searched." = "无法搜索此 PDF。";
 "This book is no longer available. Refresh your library." = "此图书已不可用，请刷新书库。";
 "This file format cannot be downloaded." = "无法下载此文件格式。";

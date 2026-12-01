@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v13)],
     products: [.library(name: "LibraryConnection", targets: ["LibraryConnection"])],
     targets: [
-        .target(name: "LibraryConnection", resources: [.process("Resources")]),
+        .target(name: "LibraryConnection", resources: [.process("Resources/en.lproj"), .process("Resources/zh-Hans.lproj"), .process("Resources/zh-Hant.lproj"), .copy("Resources/EPUBReader")]),
         .testTarget(name: "LibraryConnectionTests", dependencies: ["LibraryConnection"])
     ]
 )

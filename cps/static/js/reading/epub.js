@@ -10,6 +10,13 @@ var reader;
 
     window.reader = reader = ePubReader(calibre.bookUrl, {
         restore: true,
+        requestMethod: calibre.highlightRoot ? async function(url,type) {
+            const response = await fetch(url,{credentials:'same-origin',cache:'no-store'});
+            if(!response.ok) throw new Error('EPUB unavailable');
+            const data = await response.arrayBuffer();
+            calibre.epubSourceHash = crypto.subtle.digest('SHA-256',data).then(hash=>Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''));
+            return data;
+        } : undefined,
         bookmarks: calibre.bookmark ? [calibre.bookmark] : []
     });
 
@@ -60,13 +67,16 @@ var reader;
     // I have no idea why swiperRight/swiperLeft from plugins is not working, events just don't get fired
     var touchStart = 0;
     var touchEnd = 0;
+    var touchTime = 0;
 
     if (reader && reader.rendition) {
         reader.rendition.on('touchstart', function(event) {
             touchStart = event.changedTouches[0].screenX;
+            touchTime = Date.now();
         });
         reader.rendition.on('touchend', function(event) {
           touchEnd = event.changedTouches[0].screenX;
+          if (Date.now()-touchTime > 350 || Math.abs(touchEnd-touchStart)<40 || reader.rendition.getContents().some(content=>!content.window.getSelection().isCollapsed)) return;
             if (touchStart < touchEnd) {
                 if(reader.book.package.metadata.direction === "rtl") {
 					reader.rendition.next();

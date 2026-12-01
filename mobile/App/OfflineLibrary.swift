@@ -306,7 +306,7 @@ struct OfflineLibraryView: View {
                             Text(record.book.authors).foregroundStyle(.secondary)
                             Label(L10n.format("Available offline · %@", record.format), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                             if let file = model.file(record) {
-                                if record.format == "PDF" {
+                                if ["PDF", "EPUB"].contains(record.format) {
                                     Button(L10n.text("Open book")) { preview = record }.accessibilityIdentifier("openOffline-\(record.format)")
                                 } else {
                                     Text(L10n.text("Export this format to open it in a compatible reader."))
@@ -340,7 +340,10 @@ struct OfflineLibraryView: View {
             .navigationTitle(L10n.text("Offline library"))
             .toolbar { Button(L10n.text("Done")) { dismiss() } }
             .fullScreenCover(item: $preview) { record in
-                if let file = model.file(record) { LibraryPDFReader(file: file, title: record.book.title, annotationContext: model.handwritingContext(record)) }
+                if let file = model.file(record) {
+                    if record.format == "EPUB", let context = model.handwritingContext(record) { LibraryEPUBReader(file: file, context: context) }
+                    else { LibraryPDFReader(file: file, title: record.book.title, annotationContext: model.handwritingContext(record)) }
+                }
             }
             .fileImporter(isPresented: $chooseFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
                 do {

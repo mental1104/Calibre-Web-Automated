@@ -234,7 +234,7 @@ public final class LibraryClient {
         guard book.id > 0, UUID(uuidString: book.uuid) != nil else { throw BookDownloadError.invalidFile }
         let name = try BookDownloadValidation.format(format)
         // PDF annotations bind to the original source bytes shared with the Web reader.
-        let endpoint = name == "PDF" ? "show" : "download"
+        let endpoint = ["PDF", "EPUB"].contains(name) ? "show" : "download"
         var request = URLRequest(url: server.appendingPathComponent("\(endpoint)/\(book.id)/\(name.lowercased())"))
         request.timeoutInterval = 60
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -371,6 +371,19 @@ public final class LibraryClient {
         return try ShelfFeed.decode(data)
     }
 
+    public func epubHighlightDocument(bookID: Int) async throws -> EPUBHighlightDocument {
+        try JSONDecoder().decode(EPUBHighlightDocument.self, from: await annotationRequest(path: "books/\(bookID)/epub", timeout: 12))
+    }
+    public func epubHighlights(bookID: Int, version: String) async throws -> EPUBHighlightSnapshot {
+        try validateEPUBSnapshot(JSONDecoder().decode(EPUBHighlightSnapshot.self, from: await annotationRequest(path: "books/\(bookID)/epub/\(version)/highlights", timeout: 12)), version: version)
+    }
+    public func saveEPUBHighlights(bookID: Int, version: String, upload: EPUBHighlightUpload) async throws -> EPUBHighlightSnapshot {
+        try validateEPUBSnapshot(JSONDecoder().decode(EPUBHighlightSnapshot.self, from: await annotationRequest(path: "books/\(bookID)/epub/\(version)/highlights", body: JSONEncoder().encode(upload), timeout: 12)), version: version)
+    }
+    private func validateEPUBSnapshot(_ value: EPUBHighlightSnapshot, version: String) throws -> EPUBHighlightSnapshot {
+        guard value.file_version == version, value.revision >= 0, value.items.count <= 2000, value.items.allSatisfy(\.isValid), Set(value.items.map(\.id)).count == value.items.count else { throw EPUBHighlightError.invalidResponse }
+        return value
+    }
     public func annotationDocument(bookID: Int) async throws -> PDFAnnotationDocument {
         try JSONDecoder().decode(PDFAnnotationDocument.self, from: await annotationRequest(path: "books/\(bookID)/pdf"))
     }
@@ -396,8 +409,9 @@ public final class LibraryClient {
               value.items.allSatisfy({ ["note","highlight","underline"].contains($0.kind) && $0.rects.allSatisfy({ $0.count == 4 && $0.allSatisfy(\.isFinite) }) }) else { throw PDFAnnotationError.invalidResponse }
         return value
     }
-    private func annotationRequest(path: String, body: Data? = nil) async throws -> Data {
+    private func annotationRequest(path: String, body: Data? = nil, timeout: TimeInterval = 60) async throws -> Data {
         var request = URLRequest(url: server.appendingPathComponent("api/annotations/v1/" + path))
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             guard let annotationCSRF else { throw LibraryReadError.sessionExpired }
@@ -412,6 +426,7 @@ public final class LibraryClient {
         if response.statusCode == 409 {
             struct Failure: Decodable { let error: String; let revision: Int? }
             let error = try JSONDecoder().decode(Failure.self, from: data)
+            if error.error == "epub_version_changed" { throw EPUBHighlightError.differentFile }
             if error.error == "pdf_version_changed" { throw PDFAnnotationError.differentPDF }
             throw PDFAnnotationError.conflict(error.revision ?? 0)
         }

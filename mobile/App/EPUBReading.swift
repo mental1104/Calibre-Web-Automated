@@ -1,0 +1,263 @@
+import SwiftUI
+import WebKit
+import CryptoKit
+import LibraryConnection
+
+private struct EPUBLocalHighlights: Codable {
+    var revision=0
+    var items: [EPUBHighlight]=[]
+    var base: [EPUBHighlight]=[]
+    var mutation=UUID().uuidString
+    var dirty=false
+}
+
+@MainActor
+final class EPUBReadingModel: ObservableObject {
+    @Published var errorMessage: String?
+    @Published var ready=false
+    let file: URL
+    let context: PDFAnnotationContext
+    private var directory: URL?
+    private var version=""
+    private var local=EPUBLocalHighlights()
+    private var opened=false
+    private var syncing=false
+    init(file: URL, context: PDFAnnotationContext) { self.file=file;self.context=context }
+    private var stateFile: URL { directory!.appendingPathComponent("highlights.json") }
+    func prepare() async throws {
+        guard !opened else { return }
+        let source=file
+        version=try await Task.detached { try PDFHandwritingModel.hashFile(source) }.value
+        let identity=context.server.absoluteString+"\n"+context.username+"\n"+context.book.uuid
+        let key=SHA256.hash(data:Data(identity.utf8)).map { String(format:"%02x",$0) }.joined()
+        directory=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("EPUBHighlights/v1/\(key)/\(version)")
+        try FileManager.default.createDirectory(at:directory!,withIntermediateDirectories:true)
+        if FileManager.default.fileExists(atPath:stateFile.path) {
+            local=try JSONDecoder().decode(EPUBLocalHighlights.self,from:Data(contentsOf:stateFile))
+            guard local.items.allSatisfy(\.isValid) else { throw EPUBHighlightError.invalidResponse }
+        }
+        opened=true
+    }
+    private func persist() throws { try JSONEncoder().encode(local).write(to:stateFile,options:.atomic) }
+    func value(pending: Bool=false) throws -> Any {
+        var object=try JSONSerialization.jsonObject(with:JSONEncoder().encode(local)) as! [String:Any]
+        object["pending"]=pending || local.dirty
+        object["file_version"]=version
+        return object
+    }
+    func save(_ items: [EPUBHighlight]) async throws -> Any {
+        guard items.count <= 2000, items.allSatisfy(\.isValid), Set(items.map(\.id)).count==items.count else { throw EPUBHighlightError.invalidResponse }
+        var next=local;next.items=items;next.dirty=true;next.mutation=UUID().uuidString
+        try JSONEncoder().encode(next).write(to:stateFile,options:.atomic)
+        local=next
+        return await synchronize()
+    }
+    func synchronize() async -> Any {
+        guard !syncing, let client=context.client else { return (try? value(pending:true)) ?? [:] }
+        syncing=true;defer{syncing=false}
+        do {
+            let metadata=try await client.epubHighlightDocument(bookID:context.book.id)
+            guard metadata.book_uuid.lowercased()==context.book.uuid.lowercased(),metadata.file_version==version else { throw EPUBHighlightError.differentFile }
+            let remote=try await client.epubHighlights(bookID:context.book.id,version:version)
+            if local.dirty {
+                if remote.revision != local.revision {
+                    let merged=try EPUBHighlight.merge(base:local.base,local:local.items,remote:remote.items)
+                    local.base=remote.items;local.revision=remote.revision;local.items=merged;local.mutation=UUID().uuidString
+                    try persist()
+                }
+                if local.items != remote.items {
+                    let saved=try await client.saveEPUBHighlights(bookID:context.book.id,version:version,upload:.init(baseRevision:local.revision,mutationID:local.mutation,items:local.items))
+                    local.revision=saved.revision;local.items=saved.items
+                }
+            } else { local.revision=remote.revision;local.items=remote.items }
+            local.base=local.items;local.dirty=false;try persist();errorMessage=nil
+            return try value()
+        } catch { errorMessage=error.localizedDescription;return (try? value(pending:true)) ?? [:] }
+    }
+    var position: String? { directory.flatMap { try? String(contentsOf:$0.appendingPathComponent("position.txt"),encoding:.utf8) } }
+    func savePosition(_ value: String) {
+        guard value.hasPrefix("epubcfi("),value.utf8.count<8192,let directory else{return}
+        try? Data(value.utf8).write(to:directory.appendingPathComponent("position.txt"),options:.atomic)
+    }
+}
+
+struct LibraryEPUBReader: View {
+    @StateObject private var model: EPUBReadingModel
+    @Environment(\.dismiss) private var dismiss
+    init(file: URL, context: PDFAnnotationContext, model: EPUBReadingModel? = nil) { _model=StateObject(wrappedValue:model ?? EPUBReadingModel(file:file,context:context)) }
+    var body: some View {
+        NavigationStack {
+            VStack(spacing:0) {
+                if let error=model.errorMessage { Text(error).font(.caption).foregroundStyle(.orange).padding(8) }
+                ZStack {
+                    EPUBWebReader(model:model)
+                    if !model.ready && model.errorMessage == nil { ProgressView(L10n.text("Opening EPUB...")) }
+                }
+            }
+            .navigationTitle(model.context.book.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(L10n.text("Done")){dismiss()} }
+        }
+    }
+}
+
+private struct EPUBWebReader: UIViewRepresentable {
+    @ObservedObject var model: EPUBReadingModel
+    func makeCoordinator()->Coordinator { Coordinator(model) }
+    func makeUIView(context: Context)->WKWebView {
+        let config=WKWebViewConfiguration();config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(context.coordinator,name:"epub")
+        config.preferences.javaScriptCanOpenWindowsAutomatically=false
+        let view=WKWebView(frame:.zero,configuration:config)
+        context.coordinator.view=view;view.navigationDelegate=context.coordinator
+        view.isOpaque=false;view.backgroundColor = .white
+        view.loadFileURL(EPUBReaderAssets.index,allowingReadAccessTo:EPUBReaderAssets.index.deletingLastPathComponent())
+        view.accessibilityIdentifier="epubReader"
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { view.configuration.userContentController.removeScriptMessageHandler(forName:"epub");view.stopLoading() }
+    final class Coordinator: NSObject,WKNavigationDelegate,WKScriptMessageHandler {
+        let model: EPUBReadingModel
+        weak var view: WKWebView?
+        init(_ model: EPUBReadingModel){self.model=model}
+        func webView(_ webView: WKWebView,decidePolicyFor action: WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
+            let url=action.request.url
+            if action.targetFrame?.isMainFrame == true { decisionHandler(url==EPUBReaderAssets.index ? .allow:.cancel) }
+            else { decisionHandler(["about","blob","file"].contains(url?.scheme ?? "") ? .allow:.cancel) }
+        }
+        func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!){
+            Task { @MainActor in
+                do {
+                    try await model.prepare()
+                    let size=try model.file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+                    guard size>0,size<50_000_000 else{throw EPUBHighlightError.invalidResponse}
+                    let config:[String:Any]=["book":try Data(contentsOf:model.file).base64EncodedString(),"zh":L10n.bundle.preferredLocalizations.first?.hasPrefix("zh") == true,"position":model.position as Any? ?? NSNull()]
+                    let data=try JSONSerialization.data(withJSONObject:config)
+                    webView.evaluateJavaScript("void window.startReader(\(String(decoding:data,as:UTF8.self)))") { _,error in if error != nil { self.model.errorMessage=L10n.text("Could not open this EPUB or its highlights.") } }
+                } catch{model.errorMessage=error.localizedDescription}
+            }
+        }
+        func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage){
+            guard message.frameInfo.isMainFrame,let body=message.body as? [String:Any],let action=body["action"] as? String,let id=body["id"] as? Int else{return}
+            if action=="ready"{model.ready=true;return}
+            if action=="error"{model.errorMessage=L10n.text("Could not open this EPUB or its highlights.");return}
+            if action=="position",let position=body["value"] as? String{model.savePosition(position);return}
+            Task { @MainActor in
+                do {
+                    let value:Any
+                    if action=="load" || action=="sync" { value=await model.synchronize() }
+                    else if action=="save",let raw=body["value"] as? [String:Any],let items=raw["items"] {
+                        value=try await model.save(JSONDecoder().decode([EPUBHighlight].self,from:JSONSerialization.data(withJSONObject:items)))
+                    } else { throw EPUBHighlightError.invalidResponse }
+                    let data=try JSONSerialization.data(withJSONObject:value)
+                    view?.evaluateJavaScript("window.nativeReply(\(id),\(String(decoding:data,as:UTF8.self)),null)", completionHandler: { _,_ in })
+                } catch {
+                    let data=try? JSONSerialization.data(withJSONObject:[error.localizedDescription])
+                    if let data { view?.evaluateJavaScript("window.nativeReply(\(id),null,\(String(decoding:data,as:UTF8.self))[0])", completionHandler: { _,_ in }) }
+                }
+            }
+        }
+    }
+}
+
+#if DEBUG
+@MainActor
+enum EPUBReadingDeviceCheck {
+    static func run(client: LibraryClient,account: LibraryAccount) async {
+        let manager=FileManager.default,root=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("epub-highlight-check")
+        var report:[String:Any]=[:],checks:[String:Bool]=[:]
+        var host:UIViewController?
+        defer{host?.dismiss(animated:false)}
+        func save(_ phase:String){report["phase"]=phase;report["checks"]=checks;try? JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:root.appendingPathComponent("report.json"))}
+        func capture(_ name:String){guard let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first,let window=scene.windows.first(where:{$0.isKeyWindow}) else{return};let image=UIGraphicsImageRenderer(bounds:window.bounds).image{_ in window.drawHierarchy(in:window.bounds,afterScreenUpdates:true)};try? image.pngData()?.write(to:root.appendingPathComponent(name))}
+        func descendants(_ view:UIView)->[UIView]{[view]+view.subviews.flatMap(descendants)}
+        func wait(_ model:EPUBReadingModel) async throws {
+            for _ in 0..<200 {if model.ready{return};try await Task.sleep(for:.milliseconds(200))}
+            throw EPUBHighlightError.invalidResponse
+        }
+        do {
+            try manager.createDirectory(at:root,withIntermediateDirectories:true)
+            // Recover only a test UUID recorded by a previously interrupted check.
+            if let data=try? Data(contentsOf:root.appendingPathComponent("report.json")),let previous=try? JSONSerialization.jsonObject(with:data) as? [String:Any],previous["phase"] as? String == "failed",let id=previous["testHighlightID"] as? String {
+                let metadata=try await client.epubHighlightDocument(bookID:171)
+                let old=try await client.epubHighlights(bookID:171,version:metadata.file_version)
+                if old.items.contains(where:{$0.id==id}) { _=try await client.saveEPUBHighlights(bookID:171,version:metadata.file_version,upload:.init(baseRevision:old.revision,mutationID:UUID().uuidString,items:old.items.filter{$0.id != id})) }
+            }
+            save("starting")
+            guard let book=try await client.books(query:"Pride and Prejudice",limit:10).rows.first(where:{$0.id==171}),let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first,let parent=scene.windows.first(where:{$0.isKeyWindow})?.rootViewController else{throw EPUBHighlightError.invalidResponse}
+            let downloaded=try await client.download(book:book,format:"EPUB"){_ in};defer{try? manager.removeItem(at:downloaded)}
+            let file=root.appendingPathComponent("book.epub");try? manager.removeItem(at:file);try manager.copyItem(at:downloaded,to:file)
+            let metadata=try await client.epubHighlightDocument(bookID:book.id)
+            report["fileVersion"]=metadata.file_version
+            checks["epub.originalHashMatches"]=try PDFHandwritingModel.hashFile(file)==metadata.file_version
+            let original=try await client.epubHighlights(bookID:book.id,version:metadata.file_version)
+            let context=PDFAnnotationContext(book:book,server:account.server,username:account.username+"|epub-qa",client:client)
+            let model=EPUBReadingModel(file:file,context:context)
+            let controller=UIHostingController(rootView:LibraryEPUBReader(file:file,context:context,model:model));controller.modalPresentationStyle = .fullScreen
+            parent.present(controller,animated:false);host=controller;save("opening-engine")
+            do{try await wait(model)}catch{
+                report["readerError"]=model.errorMessage as Any? ?? NSNull()
+                if let web=descendants(controller.view).compactMap({$0 as? WKWebView}).first { report["engineDiagnostic"]=try? await web.evaluateJavaScript("JSON.stringify({body:document.body.innerText,epub:typeof ePub,zip:typeof JSZip,book:!!window.epubBook,rendition:!!window.epubRendition})") }
+                throw error
+            }
+            guard let web=descendants(controller.view).compactMap({$0 as? WKWebView}).first else{throw EPUBHighlightError.invalidResponse}
+            checks["epub.engineReady"]=true;save("selecting-text")
+            var selection=""
+            let spine=try await web.evaluateJavaScript("epubBook.spine.spineItems.slice(0,12).map(x=>x.href)") as! [String]
+            for href in spine {
+                let literal=String(decoding:try JSONEncoder().encode(href),as:UTF8.self)
+                _=try await web.evaluateJavaScript("void epubRendition.display(\(literal))")
+                try await Task.sleep(for:.milliseconds(600))
+                selection=(try await web.evaluateJavaScript("""
+                (()=>{const content=epubRendition.getContents().find(c=>c.document.body.textContent.trim().length>100);if(!content)return '';const walker=content.document.createTreeWalker(content.document.body,NodeFilter.SHOW_TEXT);let node;while(node=walker.nextNode()){if(node.textContent.trim().length>60&&!node.parentElement.closest('style,script'))break;}if(!node)return '';const range=content.document.createRange();range.setStart(node,0);range.setEnd(node,Math.min(node.textContent.length,55));content.window.getSelection().removeAllRanges();content.window.getSelection().addRange(range);const cfi=content.cfiFromRange(range);epubRendition.emit('selected',cfi,content);return cfi;})()
+                """)) as! String
+                if !selection.isEmpty {break}
+            }
+            checks["epub.rangeCFI"]=selection.hasPrefix("epubcfi(")&&selection.contains(",")
+            _=try await web.evaluateJavaScript("document.querySelector('[data-color=yellow]').click(); true")
+            var saved=original
+            for _ in 0..<50 {
+                try await Task.sleep(for:.milliseconds(300));saved=try await client.epubHighlights(bookID:book.id,version:metadata.file_version)
+                if saved.items.contains(where:{$0.cfi==selection}){break}
+            }
+            guard let added=saved.items.first(where:{$0.cfi==selection}),!original.items.contains(where:{$0.id==added.id}) else{throw EPUBHighlightError.invalidResponse}
+            checks["epub.selectedTextSaved"]=added.color=="yellow" && !added.text.isEmpty
+            report["testHighlightID"]=added.id
+            _=try await web.evaluateJavaScript("epubRendition.themes.fontSize('140%');true")
+            try await Task.sleep(for:.seconds(1));capture("ipad-epub-highlight.png")
+            checks["epub.svgLayer"]=((try await web.evaluateJavaScript("document.querySelectorAll('iframe').length>0 && Object.keys(epubRendition.annotations._annotations).length>0")) as? Bool)==true
+            controller.dismiss(animated:false);host=nil;save("reopening-offline")
+            let offlineContext=PDFAnnotationContext(book:book,server:account.server,username:context.username,client:nil)
+            let offline=EPUBReadingModel(file:file,context:offlineContext)
+            let reopened=UIHostingController(rootView:LibraryEPUBReader(file:file,context:offlineContext,model:offline));reopened.modalPresentationStyle = .fullScreen
+            parent.present(reopened,animated:false);host=reopened;try await wait(offline)
+            guard let offlineWeb=descendants(reopened.view).compactMap({$0 as? WKWebView}).first else{throw EPUBHighlightError.invalidResponse}
+            let current=try await offlineWeb.evaluateJavaScript("JSON.stringify(epubHighlights.getState())") as! String
+            let restored=try JSONDecoder().decode(EPUBHighlightSnapshot.self,from:Data(current.utf8))
+            checks["epub.offlineRestoration"]=restored.items.contains(where:{$0.id==added.id})
+            _=try await offlineWeb.evaluateJavaScript("Array.from(document.querySelectorAll('#library-epub-highlights button')).find(b=>b.textContent.startsWith('高亮列表')||b.textContent.startsWith('Highlights')).click();true")
+            try await Task.sleep(for:.milliseconds(300));capture("ipad-epub-offline-list.png")
+            let idLiteral=String(decoding:try JSONEncoder().encode(added.id),as:UTF8.self)
+            _=try await offlineWeb.evaluateJavaScript("Array.from(document.querySelectorAll('[data-highlight-id]')).find(x=>x.dataset.highlightId===\(idLiteral)).querySelector('button:last-child').click();true")
+            try await Task.sleep(for:.milliseconds(300))
+            let removed=try await offlineWeb.evaluateJavaScript("!epubHighlights.getState().items.some(x=>x.id===\(idLiteral))") as? Bool
+            checks["epub.offlineDelete"]=removed==true
+            reopened.dismiss(animated:false);host=nil
+            let reconnected=EPUBReadingModel(file:file,context:context);try await reconnected.prepare();_=await reconnected.synchronize()
+            let final=try await client.epubHighlights(bookID:book.id,version:metadata.file_version)
+            checks["epub.pendingDeleteSynced"] = !final.items.contains(where:{$0.id==added.id})
+            checks["epub.otherHighlightsKept"]=original.items.allSatisfy{final.items.contains($0)}
+            checks["epub.originalUnchanged"]=try PDFHandwritingModel.hashFile(file)==metadata.file_version
+            report["passed"]=checks.values.allSatisfy{$0};save("finished")
+        }catch{
+            report["error"]=error.localizedDescription;report["passed"]=false
+            if let id=report["testHighlightID"] as? String,let version=report["fileVersion"] as? String {
+                if let current=try? await client.epubHighlights(bookID:171,version:version),current.items.contains(where:{$0.id==id}) {
+                    _=try? await client.saveEPUBHighlights(bookID:171,version:version,upload:.init(baseRevision:current.revision,mutationID:UUID().uuidString,items:current.items.filter{$0.id != id}))
+                }
+            }
+            save("failed")
+        }
+    }
+}
+#endif

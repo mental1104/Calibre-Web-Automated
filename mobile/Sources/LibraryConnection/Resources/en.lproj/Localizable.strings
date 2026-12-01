@@ -16,6 +16,7 @@
 "All books" = "All books";
 "Annotate" = "Annotate";
 "Another copy has newer handwriting. Your changes are kept on this iPad." = "Another copy has newer handwriting. Your changes are kept on this iPad.";
+"Another device changed this highlight. Your local copy is kept." = "Another device changed this highlight. Your local copy is kept.";
 "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept." = "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept.";
 "Apple Pencil · switch to Read to browse" = "Apple Pencil · switch to Read to browse";
 "Available formats" = "Available formats";
@@ -57,6 +58,7 @@
 "Could not connect. Check the server address and your network." = "Could not connect. Check the server address and your network.";
 "Could not open PDF" = "Could not open PDF";
 "Could not open handwriting storage. %@" = "Could not open handwriting storage. %@";
+"Could not open this EPUB or its highlights." = "Could not open this EPUB or its highlights.";
 "Could not prepare offline access. Check iCloud and try again." = "Could not prepare offline access. Check iCloud and try again.";
 "Could not remove offline access on this iPad." = "Could not remove offline access on this iPad.";
 "Could not remove the local file. Please try again." = "Could not remove the local file. Please try again.";
@@ -105,6 +107,7 @@
 "Offline library" = "Offline library";
 "On this iPad" = "On this iPad";
 "Open book" = "Open book";
+"Opening EPUB..." = "Opening EPUB...";
 "Opening PDF…" = "Opening PDF…";
 "PDF is ready for reading and annotation." = "PDF is ready for reading and annotation.";
 "Page" = "Page";
@@ -115,11 +118,13 @@
 "Password" = "Password";
 "Pen color" = "Pen color";
 "Pen width" = "Pen width";
+"Pencil handwriting" = "Pencil handwriting";
 "Preparing offline access · %@" = "Preparing offline access · %@";
 "Preparing offline access..." = "Preparing offline access...";
 "Publish this iPad's copy" = "Publish this iPad's copy";
 "Queued" = "Queued";
 "Read" = "Read";
+"Read EPUB and highlight" = "Read EPUB and highlight";
 "Read PDF" = "Read PDF";
 "Read and annotate" = "Read and annotate";
 "Reading direction" = "Reading direction";
@@ -172,6 +177,7 @@
 "The library server is unavailable. Try again later." = "The library server is unavailable. Try again later.";
 "The server did not return a valid authenticated library response." = "The server did not return a valid authenticated library response.";
 "The server did not return a valid book file." = "The server did not return a valid book file.";
+"This EPUB differs from the library copy. Re-download it to sync highlights. Local highlights are kept." = "This EPUB differs from the library copy. Re-download it to sync highlights. Local highlights are kept.";
 "This PDF could not be searched." = "This PDF could not be searched.";
 "This book is no longer available. Refresh your library." = "This book is no longer available. Refresh your library.";
 "This file format cannot be downloaded." = "This file format cannot be downloaded.";

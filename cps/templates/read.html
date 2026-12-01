@@ -125,6 +125,8 @@
     <script src="{{ url_for('static', filename='js/libs/epub.min.js') }}"></script>
     <script type="text/javascript">
         window.calibre = {
+            highlightRoot: {{ url_for('epub_annotations.metadata', book_id=bookid)|tojson if book_format == 'epub' and current_user.is_authenticated else 'null' }},
+            highlightUser: {{ current_user.id|default(none)|tojson }},
             filePath: "{{ url_for('static', filename='js/libs/') }}",
             cssPath: "{{ url_for('static', filename='css/') }}",
             bookmarkUrl: "{{ url_for('web.set_bookmark', book_id=bookid, book_format=book_format|upper) }}",
@@ -237,6 +239,8 @@
       <script src="{{ url_for('static', filename='js/libs/screenfull.min.js') }}"></script>
       <script src="{{ url_for('static', filename='js/libs/reader.min.js') }}"></script>
       <script src="{{ url_for('static', filename='js/reading/epub.js') }}"></script>
-      <script src="{{ url_for('static', filename='js/reading/epub-progress.js') }}"></script>      
+      <script src="{{ url_for('static', filename='js/reading/epub-progress.js') }}"></script>
+      <script src="{{ url_for('static', filename='js/reading/epub-highlights.js') }}"></script>
+      <script src="{{ url_for('static', filename='js/reading/epub-highlight-sync.js') }}"></script>
     </body>
 </html>

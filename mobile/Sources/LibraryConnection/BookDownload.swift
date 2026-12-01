@@ -69,8 +69,9 @@ enum BookDownloadValidation {
         }
         // The original PDF reader endpoint is inline, unlike export/download attachments.
         let originalPDF = requestURL.path.range(of: "/show/[1-9][0-9]*/pdf$", options: .regularExpression) != nil
-        if originalPDF {
-            guard mime == "application/pdf" else { throw BookDownloadError.invalidFile }
+        let originalEPUB = requestURL.path.range(of: "/show/[1-9][0-9]*/epub$", options: .regularExpression) != nil
+        if originalPDF || originalEPUB {
+            guard mime == (originalPDF ? "application/pdf" : "application/epub+zip") else { throw BookDownloadError.invalidFile }
         } else {
             guard response.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment;") == true else {
                 throw BookDownloadError.invalidFile

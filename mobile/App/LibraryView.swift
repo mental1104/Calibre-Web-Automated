@@ -264,6 +264,8 @@ private struct BookDetailPane: View {
     @ObservedObject var model: LibraryModel
     @ObservedObject var offline: OfflineLibraryModel
     @State private var readingPDF: PDFReadingFile?
+    @State private var readingEPUB: PDFReadingFile?
+    @State private var openEPUBWhenReady = false
     @State private var openPDFWhenReady = false
     @State private var showConversion = false
     @State private var convertForPencil = false
@@ -294,7 +296,7 @@ private struct BookDetailPane: View {
                     }.padding(24).libraryPanel()
                 }
                 if let detail {
-                    Button(L10n.text("Read and annotate"), systemImage: "pencil.tip") {
+                    Button(L10n.text("Pencil handwriting"), systemImage: "pencil.tip") {
                         if let format = detail.formats.first(where: { $0.name.uppercased() == "PDF" }) {
                             openPDFWhenReady = true
                             if let preparedPDF { readingPDF = PDFReadingFile(url: preparedPDF); openPDFWhenReady = false }
@@ -319,6 +321,12 @@ private struct BookDetailPane: View {
         .accessibilityIdentifier("bookDetail")
         .fullScreenCover(item: $readingPDF) { file in
             LibraryPDFReader(file: file.url, title: book.title, annotationContext: model.handwritingContext(book))
+        }
+        .fullScreenCover(item: $readingEPUB) { file in
+            LibraryEPUBReader(file: file.url, context: model.handwritingContext(book))
+        }
+        .onChange(of: preparedEPUB) { _, file in
+            if openEPUBWhenReady, let file { openEPUBWhenReady = false; readingEPUB = PDFReadingFile(url: file) }
         }
         .sheet(isPresented: $showConversion) {
             CloudConversionSheet(model: model, book: book, pencil: convertForPencil) {
@@ -395,6 +403,10 @@ private struct BookDetailPane: View {
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
     }
 
+    private var preparedEPUB: URL? {
+        if case .saved(let file) = model.downloadState(book: book, format: "EPUB") { return file }
+        return nil
+    }
     private var preparedPDF: URL? {
         if case .saved(let file) = model.downloadState(book: book, format: "PDF") { return file }
         return nil
@@ -407,6 +419,11 @@ private struct BookDetailPane: View {
     private func downloadControls(_ format: LibraryFormat) -> some View {
         switch model.downloadState(book: book, format: format.name) {
         case .available:
+            if format.name.uppercased() == "EPUB" {
+                Button(L10n.text("Read EPUB and highlight"), systemImage: "highlighter") {
+                    openEPUBWhenReady = true; model.download(book: book, format: format)
+                }.buttonStyle(.borderedProminent).accessibilityIdentifier("read-EPUB")
+            }
             if format.name.uppercased() == "PDF" {
                 Button(L10n.text("Read PDF"), systemImage: "book") {
                     openPDFWhenReady = true
@@ -424,6 +441,7 @@ private struct BookDetailPane: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Button(L10n.text("Cancel")) {
                     if format.name.uppercased() == "PDF" { openPDFWhenReady = false }
+                    if format.name.uppercased() == "EPUB" { openEPUBWhenReady = false }
                     model.cancelDownload(book: book, format: format.name)
                 }
                     .accessibilityIdentifier("cancelDownload-\(format.name)")
@@ -432,6 +450,10 @@ private struct BookDetailPane: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label(L10n.text("Available offline"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).accessibilityIdentifier("downloaded-\(format.name)")
+                if format.name.uppercased() == "EPUB" {
+                    Button(L10n.text("Read EPUB and highlight"), systemImage: "highlighter") { readingEPUB = PDFReadingFile(url: file) }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("read-EPUB")
+                }
                 if format.name.uppercased() == "PDF" {
                     Button(L10n.text("Read PDF"), systemImage: "book") { readingPDF = PDFReadingFile(url: file) }
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("read-PDF")
