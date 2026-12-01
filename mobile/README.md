@@ -65,3 +65,7 @@
 PDF 阅读器增加 Annotate / Read、实线笔颜色与粗细、局部擦除、逐页清空，以及 Sync。笔迹在本机按账号、书籍和 PDF 原始文件校验值隔离保存；同步时同时发布可继续编辑的 PencilKit 数据与 SVG。Web 阅读器可刷新、隐藏批注并继续选择原文。冲突会保留本机恢复副本并要求明确选择。详见 [接口、坐标与验收边界](PDF-ANNOTATIONS.md)。
 
 已下载的旧 PDF 副本可能与原文件字节不同；出现版本不匹配提示时，从书籍详情移除本机 PDF 后重新点 Read PDF。原 PDF 和旧版本笔迹都不会被自动覆盖或迁移。
+
+## 应用图标
+
+`Assets.xcassets/AppIcon.appiconset` 直接采用主分支 README 品牌图标配套的 1024×1024 原图（来源提交 `b01828b5`），由 Xcode 生成 iPad 所需尺寸。Debug 与 Release 均配置 `AppIcon`，Build 12 起生效。
