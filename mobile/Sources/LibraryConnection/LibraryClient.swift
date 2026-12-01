@@ -78,6 +78,7 @@ public final class LibraryClient {
     private let session: URLSession
     // Companion 端点独立要求 Basic，Cookie 不能代替。仅在本对象内存中保存，断开时清除。
     private var companionAuthorization: String?
+    private var annotationCSRF: String?
 
     /// 校验服务地址并创建不落盘的独立 Cookie 会话。
     /// - Parameter address: HTTPS 根地址，可包含反向代理路径前缀。
@@ -165,6 +166,7 @@ public final class LibraryClient {
               response.mimeType?.lowercased() == "application/json",
               let library = try? JSONDecoder().decode(LibraryProbe.self, from: data),
               library.total >= 0, library.totalNotFiltered >= 0 else { throw LoginError.invalidResponse }
+        annotationCSRF = token
         companionAuthorization = "Basic " + Data("\(name):\(password)".utf8).base64EncodedString()
         return LibraryAccount(server: server, username: name, bookCount: library.totalNotFiltered)
     }
@@ -231,7 +233,9 @@ public final class LibraryClient {
                          progress: @escaping @Sendable (BookDownloadProgress) -> Void) async throws -> URL {
         guard book.id > 0, UUID(uuidString: book.uuid) != nil else { throw BookDownloadError.invalidFile }
         let name = try BookDownloadValidation.format(format)
-        var request = URLRequest(url: server.appendingPathComponent("download/\(book.id)/\(name.lowercased())"))
+        // PDF annotations bind to the original source bytes shared with the Web reader.
+        let endpoint = name == "PDF" ? "show" : "download"
+        var request = URLRequest(url: server.appendingPathComponent("\(endpoint)/\(book.id)/\(name.lowercased())"))
         request.timeoutInterval = 60
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         // 显式从当前会话取出与下载 URL 匹配的 Cookie，任务委托和自定义协议都使用同一认证请求。
@@ -367,9 +371,47 @@ public final class LibraryClient {
         return try ShelfFeed.decode(data)
     }
 
+    public func annotationDocument(bookID: Int) async throws -> PDFAnnotationDocument {
+        try JSONDecoder().decode(PDFAnnotationDocument.self, from: await annotationRequest(path: "books/\(bookID)/pdf"))
+    }
+    public func annotationIndex(bookID: Int, version: String) async throws -> PDFAnnotationIndex {
+        try JSONDecoder().decode(PDFAnnotationIndex.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/pages"))
+    }
+    public func annotationPage(bookID: Int, version: String, page: Int) async throws -> PDFAnnotationEnvelope {
+        try JSONDecoder().decode(PDFAnnotationEnvelope.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/pages/\(page)"))
+    }
+    public func saveAnnotation(bookID: Int, version: String, page: Int, upload: PDFAnnotationUpload) async throws -> PDFAnnotationEnvelope {
+        let body = try JSONEncoder().encode(upload)
+        return try JSONDecoder().decode(PDFAnnotationEnvelope.self, from: await annotationRequest(path: "books/\(bookID)/pdf/\(version)/pages/\(page)", body: body))
+    }
+    private func annotationRequest(path: String, body: Data? = nil) async throws -> Data {
+        var request = URLRequest(url: server.appendingPathComponent("api/annotations/v1/" + path))
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            guard let annotationCSRF else { throw LibraryReadError.sessionExpired }
+            request.httpMethod = "PUT"; request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(annotationCSRF, forHTTPHeaderField: "X-CSRFToken")
+            request.setValue(server.appendingPathComponent("login").absoluteString, forHTTPHeaderField: "Referer")
+        }
+        let (data, raw) = try await session.data(for: request)
+        guard let response = raw as? HTTPURLResponse else { throw PDFAnnotationError.invalidResponse }
+        if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path { throw LibraryReadError.sessionExpired }
+        if response.statusCode == 409 {
+            struct Failure: Decodable { let error: String; let revision: Int? }
+            let error = try JSONDecoder().decode(Failure.self, from: data)
+            if error.error == "pdf_version_changed" { throw PDFAnnotationError.differentPDF }
+            throw PDFAnnotationError.conflict(error.revision ?? 0)
+        }
+        guard response.statusCode == 200, response.url?.path == request.url?.path,
+              response.mimeType == "application/json" else { throw PDFAnnotationError.invalidResponse }
+        return data
+    }
+
     /// 清空本会话 Cookie 并取消请求；只清理当前客户端，不请求服务端 /logout。
     public func disconnect() {
         companionAuthorization = nil
+        annotationCSRF = nil
         session.configuration.httpCookieStorage?.removeCookies(since: .distantPast)
         session.invalidateAndCancel()
     }

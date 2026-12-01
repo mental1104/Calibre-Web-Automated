@@ -203,6 +203,35 @@ final class LibraryClientTests: XCTestCase {
     /// - Parameters:
     ///   - probe: 书库探测返回的正文。
     ///   - type: 探测响应的 Content-Type，默认 JSON。
+    func testAnnotationSaveUsesSessionCSRFAndExpectedRevision() async throws {
+        let connection = try await authenticatedClient()
+        let geometry = PDFPageGeometry(width: 500, height: 700, crop_box: [30,40,530,740], rotation: 90)
+        StubProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "PUT")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-CSRFToken"), "fixture-token")
+            XCTAssertEqual(request.url!.path, "/books/api/annotations/v1/books/1/pdf/version/pages/0")
+            let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            XCTAssertEqual(body["base_revision"] as? Int, 4)
+            XCTAssertEqual(body["drawing"] as? String, Data("drawing".utf8).base64EncodedString())
+            return .init(url: request.url!, body: "{\"schema_version\":1,\"revision\":5,\"file_version\":\"version\",\"page\":0,\"geometry\":{\"width\":500,\"height\":700,\"crop_box\":[30,40,530,740],\"rotation\":90,\"coordinate_system\":\"crop-top-left-unrotated-v1\"},\"drawing\":\"\(Data("drawing".utf8).base64EncodedString())\",\"svg\":\"svg\"}")
+        }
+        let upload = PDFAnnotationUpload(baseRevision: 4, mutationID: UUID().uuidString, geometry: geometry, drawing: Data("drawing".utf8), svg: "svg")
+        let saved = try await connection.saveAnnotation(bookID: 1, version: "version", page: 0, upload: upload)
+        XCTAssertEqual(saved.revision, 5)
+    }
+
+    func testAnnotationConflictAndFileReplacementAreDistinct() async throws {
+        let connection = try await authenticatedClient()
+        for error in ["revision_conflict", "pdf_version_changed"] {
+            StubProtocol.handler = { request in
+                .init(url: request.url!, status: 409, body: "{\"error\":\"\(error)\",\"revision\":7}")
+            }
+            do { _ = try await connection.annotationPage(bookID: 1, version: "old", page: 0); XCTFail("Expected error") }
+            catch PDFAnnotationError.conflict(let revision) { XCTAssertEqual(error, "revision_conflict"); XCTAssertEqual(revision, 7) }
+            catch PDFAnnotationError.differentPDF { XCTAssertEqual(error, "pdf_version_changed") }
+        }
+    }
+
     private func authenticatedClient() async throws -> LibraryClient {
         let connection = try client()
         installSuccessfulForm(probe: "{\"total\":0,\"totalNotFiltered\":0,\"rows\":[]}")

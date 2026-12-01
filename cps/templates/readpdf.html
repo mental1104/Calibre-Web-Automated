@@ -54,6 +54,9 @@ See https://github.com/adobe-type-tools/cmap-resources
 
     <script src="{{ url_for('static', filename='js/libs/viewer.mjs') }}" type="module"></script>
 
+    <script type="module" data-annotation-reader
+            data-api-root="{{ url_for('pdf_annotations.document_info', book_id=pdffile) }}"
+            src="{{ url_for('static', filename='js/pdf-annotations.mjs') }}"></script>
   </head>
 
   <body tabindex="1">

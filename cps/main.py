@@ -71,6 +71,8 @@ def main():
     app.register_blueprint(search)
     app.register_blueprint(tasks)
     app.register_blueprint(web)
+    from .pdf_annotations import create_blueprint as create_pdf_annotations
+    app.register_blueprint(create_pdf_annotations())
     app.register_blueprint(opds)
     limiter.limit("3/minute", key_func=request_username)(opds)
     app.register_blueprint(jinjia)

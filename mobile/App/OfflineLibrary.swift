@@ -21,6 +21,11 @@ final class OfflineLibraryModel: ObservableObject {
     private var generation = UUID()
     private var preparations: [String: Task<Void, Never>] = [:]
 
+    func handwritingContext(_ record: OfflineBook) -> PDFAnnotationContext? {
+        guard let account else { return nil }
+        return PDFAnnotationContext(book: record.book, server: account.server, username: account.username, client: nil)
+    }
+
     /// 恢复最近连接的书库身份，不保存密码或 Cookie，启动时即可读取该账号的离线书目。
     init() {
         if let address = UserDefaults.standard.string(forKey: "offline.server"),
@@ -335,7 +340,7 @@ struct OfflineLibraryView: View {
             .navigationTitle("Offline library")
             .toolbar { Button("Done") { dismiss() } }
             .fullScreenCover(item: $preview) { record in
-                if let file = model.file(record) { LibraryPDFReader(file: file, title: record.book.title) }
+                if let file = model.file(record) { LibraryPDFReader(file: file, title: record.book.title, annotationContext: model.handwritingContext(record)) }
             }
             .fileImporter(isPresented: $chooseFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
                 do {
@@ -361,11 +366,19 @@ struct PDFReadingFile: Identifiable {
 struct LibraryPDFReader: View {
     @State private var document: PDFDocument?
     @State private var currentPage = 1
+    @StateObject private var handwriting: PDFHandwritingModel
+    @State private var confirmClear = false
+    @State private var resolveConflict = false
+    @Environment(\.scenePhase) private var scenePhase
+    let annotationContext: PDFAnnotationContext?
     let title: String
     @Environment(\.dismiss) private var dismiss
 
-    init(file: URL, title: String) {
-        _document = State(initialValue: PDFDocument(url: file))
+    init(file: URL, title: String, annotationContext: PDFAnnotationContext? = nil) {
+        let document = PDFDocument(url: file)
+        _document = State(initialValue: document)
+        _handwriting = StateObject(wrappedValue: PDFHandwritingModel(document: document ?? PDFDocument(), file: file, context: annotationContext))
+        self.annotationContext = annotationContext
         self.title = title
     }
 
@@ -373,10 +386,24 @@ struct LibraryPDFReader: View {
         NavigationStack {
             Group {
                 if let document, document.pageCount > 0, !document.isLocked {
-                    LibraryPDFCanvas(document: document, currentPage: $currentPage)
+                    LibraryPDFCanvas(document: document, currentPage: $currentPage, handwriting: handwriting)
                         .safeAreaInset(edge: .bottom) {
-                            HStack {
-                                Text("Swipe left or right to turn pages")
+                            VStack(spacing: 8) {
+                              if annotationContext != nil {
+                                if handwriting.editing {
+                                    HStack {
+                                        ColorPicker("Pen color", selection: $handwriting.color, supportsOpacity: false).labelsHidden()
+                                        Slider(value: $handwriting.width, in: 1...12) { Text("Pen width") }.frame(maxWidth: 180)
+                                        Text("\(Int(handwriting.width)) pt").font(.caption)
+                                        Toggle("Eraser", isOn: $handwriting.erasing).toggleStyle(.button)
+                                        Button("Clear page", role: .destructive) { confirmClear = true }
+                                    }
+                                }
+                                Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
+                                if handwriting.hasConflicts { Button("Resolve handwriting conflict") { resolveConflict = true } }
+                              }
+                              HStack {
+                                Text(handwriting.editing ? "Apple Pencil writes · switch to Read to browse" : "Swipe left or right to turn pages")
                                     .font(.caption).foregroundStyle(.secondary)
                                 Spacer()
                                 Text("\(currentPage) / \(document.pageCount)")
@@ -385,6 +412,7 @@ struct LibraryPDFReader: View {
                                 Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
                                     .font(.caption).foregroundStyle(.secondary)
                                     .accessibilityIdentifier("offlinePDFPageCount")
+                              }
                             }.padding(12).background(LibraryStyle.background)
                         }
                 } else {
@@ -393,7 +421,32 @@ struct LibraryPDFReader: View {
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() }.accessibilityIdentifier("closePDFReader") }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if annotationContext != nil {
+                        Button(handwriting.editing ? "Read" : "Annotate", systemImage: handwriting.editing ? "book" : "pencil.tip") {
+                            handwriting.flush(); handwriting.editing.toggle()
+                        }.disabled(!handwriting.ready).accessibilityIdentifier("toggleHandwriting")
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if annotationContext != nil {
+                        Button("Sync", systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize() } }
+                            .disabled(!handwriting.canSync).accessibilityIdentifier("syncHandwriting")
+                    }
+                    Button("Done") { handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
+                }
+            }
+            .task { await handwriting.start() }
+            .onDisappear { handwriting.flush() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { handwriting.flush() } }
+            .confirmationDialog("Clear handwriting on this page?", isPresented: $confirmClear) {
+                Button("Clear page", role: .destructive) { handwriting.clear(currentPage - 1) }
+            }
+            .confirmationDialog("Choose which handwriting to publish. Recovery copies are kept.", isPresented: $resolveConflict) {
+                Button("Use server copy") { Task { await handwriting.resolveConflicts(keepLocal: false) } }
+                Button("Publish this iPad's copy", role: .destructive) { Task { await handwriting.resolveConflicts(keepLocal: true) } }
+            }
         }
         .tint(LibraryStyle.accent).preferredColorScheme(.dark)
     }
@@ -418,9 +471,11 @@ final class ReadingPDFView: PDFView {
 struct LibraryPDFCanvas: UIViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
+    @ObservedObject var handwriting: PDFHandwritingModel
 
     final class Coordinator: NSObject {
         var page: Binding<Int>
+        var handwritingProvider: HandwritingOverlayProvider?
         init(page: Binding<Int>) { self.page = page }
         @objc func pageChanged(_ notification: Notification) {
             guard let view = notification.object as? PDFView else { return }
@@ -446,6 +501,7 @@ struct LibraryPDFCanvas: UIViewRepresentable {
 
     /// 阅读界面与真机检查使用同一套 PDFKit 设置。
     static func configure(_ view: ReadingPDFView, document: PDFDocument) {
+        view.displayBox = .cropBox
         view.displayMode = .singlePage
         view.displayDirection = .horizontal
         view.displaysPageBreaks = false
@@ -457,6 +513,18 @@ struct LibraryPDFCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: ReadingPDFView, context: Context) {
         context.coordinator.page = $currentPage
+        if handwriting.ready {
+            view.isInMarkupMode = handwriting.editing && !handwriting.busy
+            if context.coordinator.handwritingProvider == nil {
+                let current = view.currentPage
+                let provider = HandwritingOverlayProvider(model: handwriting)
+                context.coordinator.handwritingProvider = provider
+                view.pageOverlayViewProvider = provider
+                view.document = nil; view.document = document
+                if let current { view.go(to: current) }
+            }
+            context.coordinator.handwritingProvider?.update()
+        }
         if view.document !== document { view.document = document }
     }
 }

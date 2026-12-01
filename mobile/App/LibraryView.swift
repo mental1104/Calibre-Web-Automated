@@ -301,7 +301,7 @@ private struct BookDetailPane: View {
         .background(LibraryStyle.background)
         .accessibilityIdentifier("bookDetail")
         .fullScreenCover(item: $readingPDF) { file in
-            LibraryPDFReader(file: file.url, title: book.title)
+            LibraryPDFReader(file: file.url, title: book.title, annotationContext: model.handwritingContext(book))
         }
         .onChange(of: preparedPDF) { _, file in
             if openPDFWhenReady, let file {

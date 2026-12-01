@@ -58,6 +58,10 @@ final class LibraryModel: ObservableObject {
     private var downloadIDs: [String: UUID] = [:]
     private let downloadStore: BookDownloadStore
     private let offline: OfflineLibraryModel
+    private let annotationAccount: LibraryAccount
+    func handwritingContext(_ book: LibraryBook) -> PDFAnnotationContext {
+        PDFAnnotationContext(book: book, server: annotationAccount.server, username: annotationAccount.username, client: client)
+    }
     private let client: LibraryClient
     private let onExpired: () -> Void
     private var generation = 0
@@ -75,6 +79,7 @@ final class LibraryModel: ObservableObject {
     ///   - onExpired: 认证失效时在主线程调用，清理账号并返回登录页。
     init(client: LibraryClient, account: LibraryAccount, offline: OfflineLibraryModel, onExpired: @escaping () -> Void) {
         self.client = client
+        self.annotationAccount = account
         self.onExpired = onExpired
         self.offline = offline
         downloadStore = OfflineLibraryModel.store(for: account)

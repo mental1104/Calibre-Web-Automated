@@ -52,7 +52,7 @@ final class LibraryUITestProtocol: URLProtocol {
             respond(url: url, body: "{\"total\":\(matching.count),\"totalNotFiltered\":\(all.count),\"rows\":[\(rows.joined(separator: ","))]}")
         } else if path.hasPrefix("/ajax/book/"), let record = Self.records.first(where: { path.hasSuffix($0.uuid) }) {
             respond(url: url, body: "{\"application_id\":\(record.id),\"uuid\":\"\(record.uuid)\",\"comments\":\"<p>A journey through the stars.</p>\",\"publishers\":[\"Example Press\"],\"formats\":[\"EPUB\",\"PDF\"],\"format_metadata\":{\"EPUB\":{\"size\":2048},\"PDF\":{\"size\":4096}}}")
-        } else if path.hasPrefix("/download/") {
+        } else if (path.hasPrefix("/download/") || path.hasPrefix("/show/")) {
             if ProcessInfo.processInfo.arguments.contains("--ui-download-forbidden") {
                 respond(url: url, body: "{}", status: 403)
                 return

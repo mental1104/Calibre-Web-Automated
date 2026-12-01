@@ -80,7 +80,7 @@ final class LoginModel: ObservableObject {
 
     var isDeviceCheck: Bool {
         #if DEBUG
-        return ProcessInfo.processInfo.arguments.contains("--ui-device-check")
+        return ProcessInfo.processInfo.arguments.contains("--ui-device-check") || ProcessInfo.processInfo.arguments.contains("--ui-annotation-service-check")
         #else
         return false
         #endif
@@ -95,15 +95,53 @@ final class LoginModel: ObservableObject {
         }
         #endif
         await restoreAndSignIn()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-annotation-service-check") { await verifyAnnotationService() }
+        #endif
     }
 
     #if DEBUG
+    /// Read-only live-service verification; emits booleans only, never account or book content.
+    private func verifyAnnotationService() async {
+        var checks = ["service.signedIn": account != nil]
+        if let client {
+            do {
+                let page = try await client.books(query: "", limit: 10)
+                var found = false
+                for book in page.rows {
+                    guard let metadata = try? await client.annotationDocument(bookID: book.id), metadata.page_count > 0 else { continue }
+                    checks["service.fileIdentity"] = metadata.book_uuid.lowercased() == book.uuid.lowercased() && metadata.file_version.count == 64
+                    let index = try await client.annotationIndex(bookID: book.id, version: metadata.file_version)
+                    checks["service.pageIndex"] = index.pages.allSatisfy { $0.page >= 0 && $0.page < metadata.page_count }
+                    let envelope = try await client.annotationPage(bookID: book.id, version: metadata.file_version, page: 0)
+                    checks["service.pageContract"] = envelope.schema_version == 1 && envelope.file_version == metadata.file_version && envelope.geometry == metadata.pages[0]
+                    // A deliberately impossible file digest must fail before touching any annotation row.
+                    let geometry = metadata.pages[0]
+                    let blank = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(geometry.width) \(geometry.height)\"></svg>"
+                    let rejected = PDFAnnotationUpload(baseRevision: 0, mutationID: UUID().uuidString, geometry: geometry, drawing: Data(), svg: blank)
+                    do {
+                        _ = try await client.saveAnnotation(bookID: book.id, version: String(repeating: "0", count: 64), page: 0, upload: rejected)
+                        checks["service.CSRFAndVersionGuard"] = false
+                    } catch PDFAnnotationError.differentPDF { checks["service.CSRFAndVersionGuard"] = true }
+                    let unchanged = try await client.annotationIndex(bookID: book.id, version: metadata.file_version)
+                    checks["service.noAnnotationChanges"] = index.pages.map { "\($0.page):\($0.revision)" }.sorted() == unchanged.pages.map { "\($0.page):\($0.revision)" }.sorted()
+                    found = true; break
+                }
+                checks["service.pdfAccessible"] = found
+            } catch { checks["service.requestsCompleted"] = false }
+        }
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("annotation-service-check.json")
+        if let data = try? JSONEncoder().encode(checks) { try? data.write(to: file, options: .atomic) }
+    }
+
     /// 不记录任何凭据或响应正文；跨真实进程重启验证保存、恢复、断网保留和清除。
     private func runDeviceCheck() async {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("--ui-library-fixture"), args.contains("--ui-remember-login") else { return }
         var checks: [String: Bool] = [:]
-        if args.contains("--ui-pdf-reader-check") {
+        if args.contains("--ui-annotation-check") {
+            checks = await HandwritingDeviceCheck.run()
+        } else if args.contains("--ui-pdf-reader-check") {
             checks = await PDFReaderDeviceCheck.run()
         } else if args.contains("--ui-check-seed") {
             address = "https://library.example"; username = "reader"; password = "fixture-password"

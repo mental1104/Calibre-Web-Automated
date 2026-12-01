@@ -33,7 +33,7 @@ final class BookDownloadTests: XCTestCase {
     func testDownloadStreamsWithCookieAndProxyPrefix() async throws {
         let complete = expectation(description: "Received complete progress")
         DownloadProtocol.requestObserver = { request in
-            XCTAssertEqual(request.url?.path, "/books/download/1/pdf")
+            XCTAssertEqual(request.url?.path, "/books/show/1/pdf")
             XCTAssertTrue(request.value(forHTTPHeaderField: "Cookie")?.contains("session=fixture-reader") == true)
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
         }
