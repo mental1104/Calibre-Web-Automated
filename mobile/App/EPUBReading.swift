@@ -11,10 +11,28 @@ private struct EPUBLocalHighlights: Codable {
     var dirty=false
 }
 
+enum EPUBReadingMode:String,CaseIterable { case vertical,horizontal }
+
 @MainActor
 final class EPUBReadingModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var ready=false
+    @Published var pagingReady=false
+    @Published var turning=false
+    @Published var selecting=false
+    @Published var controlsVisible=true
+    @Published var paginationError:String?
+    @Published var chapterTitle=""
+    @Published var chapterPage=1
+    @Published var chapterPages=1
+    @Published var canGoPrevious=false
+    @Published var canGoNext=false
+    @Published var mode:EPUBReadingMode { didSet { preferences.set(mode.rawValue,forKey:"epub.readingMode") } }
+    @Published var paperFontSize:Int { didSet { preferences.set(paperFontSize,forKey:"epub.paperFontSize") } }
+    private let preferences:UserDefaults
+    var turnPage:((Bool)->Void)?
+    var showHighlights:(()->Void)?
+    var retryPages:(()->Void)?
     let file: URL
     let context: PDFAnnotationContext
     private var directory: URL?
@@ -22,7 +40,12 @@ final class EPUBReadingModel: ObservableObject {
     private var local=EPUBLocalHighlights()
     private var opened=false
     private var syncing=false
-    init(file: URL, context: PDFAnnotationContext) { self.file=file;self.context=context }
+    init(file: URL, context: PDFAnnotationContext, preferences:UserDefaults = .standard) {
+        self.file=file;self.context=context;self.preferences=preferences
+        mode=EPUBReadingMode(rawValue:preferences.string(forKey:"epub.readingMode") ?? "") ?? .vertical
+        let font=preferences.integer(forKey:"epub.paperFontSize")
+        paperFontSize=(85...175).contains(font) ? font:110
+    }
     private var stateFile: URL { directory!.appendingPathComponent("highlights.json") }
     func prepare() async throws {
         guard !opened else { return }
@@ -89,49 +112,106 @@ struct LibraryEPUBReader: View {
         NavigationStack {
             VStack(spacing:0) {
                 if let error=model.errorMessage { Text(error).font(.caption).foregroundStyle(.orange).padding(8) }
+                if let error=model.paginationError {
+                    HStack { Text(error).font(.caption);Button(L10n.text("Retry")){model.retryPages?()} }.padding(8)
+                }
                 ZStack {
                     EPUBWebReader(model:model)
                     if !model.ready && model.errorMessage == nil { ProgressView(L10n.text("Opening EPUB...")) }
                 }
+                if model.mode == .horizontal {
+                    HStack(spacing:16) {
+                        Button(L10n.text("Previous page"),systemImage:"chevron.left"){model.turnPage?(false)}.labelStyle(.iconOnly).disabled(!model.pagingReady || !model.canGoPrevious || model.selecting)
+                        Text(model.chapterTitle).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                        Text(L10n.format("Page %lld of %lld",Int64(model.chapterPage),Int64(model.chapterPages))).monospacedDigit()
+                        Button(L10n.text("Next page"),systemImage:"chevron.right"){model.turnPage?(true)}.labelStyle(.iconOnly).disabled(!model.pagingReady || !model.canGoNext || model.selecting)
+                    }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,24).frame(height:36)
+                        .opacity(model.controlsVisible ? 1:0).allowsHitTesting(model.controlsVisible).accessibilityHidden(!model.controlsVisible)
+                        .background(Color(red:247/255,green:242/255,blue:232/255))
+                }
             }
             .navigationTitle(model.context.book.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(L10n.text("Done")){dismiss()} }
+            .toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    Menu {
+                        Picker(L10n.text("Reading mode"),selection:$model.mode) {
+                            Text(L10n.text("Vertical scroll")).tag(EPUBReadingMode.vertical)
+                            Text(L10n.text("Horizontal page turn")).tag(EPUBReadingMode.horizontal)
+                        }
+                    }label:{Label(L10n.text("Reading mode"),systemImage:"rectangle.on.rectangle")}
+                    .disabled(!model.ready || model.turning || model.selecting).accessibilityIdentifier("epubReadingMode")
+                }
+                ToolbarItemGroup(placement:.topBarTrailing) {
+                    if model.mode == .horizontal {
+                        Button(L10n.text("Highlights"),systemImage:"highlighter"){model.showHighlights?()}.disabled(!model.ready || model.turning)
+                        Menu {
+                            Button(L10n.text("Smaller text")){model.paperFontSize=max(85,model.paperFontSize-10)}.disabled(model.paperFontSize<=85)
+                            Button(L10n.text("Larger text")){model.paperFontSize=min(175,model.paperFontSize+10)}.disabled(model.paperFontSize>=175)
+                        }label:{Label(L10n.text("Text size"),systemImage:"textformat.size")}.disabled(!model.pagingReady || model.selecting)
+                    }
+                    Button(L10n.text("Done")){dismiss()}
+                }
+            }
+            .toolbar(model.mode == .vertical || model.controlsVisible ? .visible:.hidden,for:.navigationBar)
+            .modifier(EPUBPaperChrome(enabled:model.mode == .horizontal))
+            .statusBarHidden(model.mode == .horizontal && !model.controlsVisible)
+            .accessibilityAction(named:L10n.text("Show reading controls")){model.controlsVisible=true}
         }
     }
 }
 
-private struct EPUBWebReader: UIViewRepresentable {
-    @ObservedObject var model: EPUBReadingModel
-    func makeCoordinator()->Coordinator { Coordinator(model) }
-    func makeUIView(context: Context)->WKWebView {
+private struct EPUBPaperChrome:ViewModifier {
+    let enabled:Bool
+    @ViewBuilder func body(content:Content)->some View {
+        if enabled {
+            content.toolbarBackground(Color(red:247/255,green:242/255,blue:232/255),for:.navigationBar)
+                .toolbarBackground(.visible,for:.navigationBar).preferredColorScheme(.light)
+        }else{content}
+    }
+}
+
+private struct EPUBWebReader: UIViewControllerRepresentable {
+    @ObservedObject var model:EPUBReadingModel
+    func makeCoordinator()->Coordinator{Coordinator(model)}
+    func makeUIViewController(context:Context)->EPUBPageCurlHost {
         let config=WKWebViewConfiguration();config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator,name:"epub")
         config.preferences.javaScriptCanOpenWindowsAutomatically=false
-        let view=WKWebView(frame:.zero,configuration:config)
-        context.coordinator.view=view;view.navigationDelegate=context.coordinator
-        view.isOpaque=false;view.backgroundColor = .white
-        view.loadFileURL(EPUBReaderAssets.index,allowingReadAccessTo:EPUBReaderAssets.index.deletingLastPathComponent())
-        view.accessibilityIdentifier="epubReader"
-        return view
+        let web=WKWebView(frame:.zero,configuration:config);web.isOpaque=false;web.accessibilityIdentifier="epubReader"
+        let host=EPUBPageCurlHost(model:model,web:web);host.loadViewIfNeeded()
+        context.coordinator.view=web;context.coordinator.host=host;web.navigationDelegate=context.coordinator
+        host.reloadEngine={ [weak web,weak model] in
+            guard let web,let model else{return}
+            let asset=model.mode == .horizontal ? EPUBReaderAssets.paper:EPUBReaderAssets.index
+            web.loadFileURL(asset,allowingReadAccessTo:asset.deletingLastPathComponent())
+        }
+        model.turnPage={ [weak host] forward in host?.turn(forward:forward) }
+        model.showHighlights={ [weak host] in host?.showHighlights() }
+        model.retryPages={ [weak host] in host?.retry() }
+        host.update();return host
     }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { view.configuration.userContentController.removeScriptMessageHandler(forName:"epub");view.stopLoading() }
+    func updateUIViewController(_ host:EPUBPageCurlHost,context:Context){host.update()}
+    static func dismantleUIViewController(_ host:EPUBPageCurlHost,coordinator:Coordinator){host.close()}
+
     final class Coordinator: NSObject,WKNavigationDelegate,WKScriptMessageHandler {
         let model: EPUBReadingModel
         weak var view: WKWebView?
+        weak var host:EPUBPageCurlHost?
         init(_ model: EPUBReadingModel){self.model=model}
         func webView(_ webView: WKWebView,decidePolicyFor action: WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
             let url=action.request.url
-            if action.targetFrame?.isMainFrame == true { decisionHandler(url==EPUBReaderAssets.index ? .allow:.cancel) }
+            if action.targetFrame?.isMainFrame == true { decisionHandler([EPUBReaderAssets.index,EPUBReaderAssets.paper].contains(where:{$0==url}) ? .allow:.cancel) }
             else { decisionHandler(["about","blob","file"].contains(url?.scheme ?? "") ? .allow:.cancel) }
         }
         func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!){
             Task { @MainActor in
                 do {
+                    let asset=webView.url
                     try await model.prepare()
+                    guard webView.url==asset else{return}
                     let size=try model.file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
                     guard size>0,size<50_000_000 else{throw EPUBHighlightError.invalidResponse}
-                    let config:[String:Any]=["book":try Data(contentsOf:model.file).base64EncodedString(),"zh":L10n.bundle.preferredLocalizations.first?.hasPrefix("zh") == true,"position":model.position as Any? ?? NSNull()]
+                    let config:[String:Any]=["book":try Data(contentsOf:model.file).base64EncodedString(),"zh":L10n.bundle.preferredLocalizations.first?.hasPrefix("zh") == true,"position":model.position as Any? ?? NSNull(),"fontSize":model.paperFontSize]
                     let data=try JSONSerialization.data(withJSONObject:config)
                     webView.evaluateJavaScript("void window.startReader(\(String(decoding:data,as:UTF8.self)))") { _,error in if error != nil { self.model.errorMessage=L10n.text("Could not open this EPUB or its highlights.") } }
                 } catch{model.errorMessage=error.localizedDescription}
@@ -139,9 +219,12 @@ private struct EPUBWebReader: UIViewRepresentable {
         }
         func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage){
             guard message.frameInfo.isMainFrame,let body=message.body as? [String:Any],let action=body["action"] as? String,let id=body["id"] as? Int else{return}
-            if action=="ready"{model.ready=true;return}
+            if action=="ready"{model.ready=true;host?.ready();return}
             if action=="error"{model.errorMessage=L10n.text("Could not open this EPUB or its highlights.");return}
-            if action=="position",let position=body["value"] as? String{model.savePosition(position);return}
+            if action=="position",let position=body["value"] as? String{model.savePosition(position);host?.relocated(position);return}
+            if action=="selection",let selected=body["value"] as? Bool{model.selecting=selected;host?.interactionChanged();return}
+            if action=="chrome",model.mode == .horizontal,!model.selecting,!model.turning{model.controlsVisible.toggle();return}
+            if action=="painted"{host?.painted();return}
             Task { @MainActor in
                 do {
                     let value:Any
@@ -165,6 +248,9 @@ private struct EPUBWebReader: UIViewRepresentable {
 enum EPUBReadingDeviceCheck {
     static func run(client: LibraryClient,account: LibraryAccount) async {
         let manager=FileManager.default,root=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("epub-highlight-check")
+        let preferenceSuite="LibraryPad.epub-check."+UUID().uuidString
+        let testPreferences=UserDefaults(suiteName:preferenceSuite)!
+        defer{testPreferences.removePersistentDomain(forName:preferenceSuite)}
         var report:[String:Any]=[:],checks:[String:Bool]=[:]
         var host:UIViewController?
         defer{host?.dismiss(animated:false)}
@@ -192,7 +278,7 @@ enum EPUBReadingDeviceCheck {
             checks["epub.originalHashMatches"]=try PDFHandwritingModel.hashFile(file)==metadata.file_version
             let original=try await client.epubHighlights(bookID:book.id,version:metadata.file_version)
             let context=PDFAnnotationContext(book:book,server:account.server,username:account.username+"|epub-qa",client:client)
-            let model=EPUBReadingModel(file:file,context:context)
+            let model=EPUBReadingModel(file:file,context:context,preferences:testPreferences)
             let controller=UIHostingController(rootView:LibraryEPUBReader(file:file,context:context,model:model));controller.modalPresentationStyle = .fullScreen
             parent.present(controller,animated:false);host=controller;save("opening-engine")
             do{try await wait(model)}catch{
@@ -228,7 +314,7 @@ enum EPUBReadingDeviceCheck {
             checks["epub.svgLayer"]=((try await web.evaluateJavaScript("document.querySelectorAll('iframe').length>0 && Object.keys(epubRendition.annotations._annotations).length>0")) as? Bool)==true
             controller.dismiss(animated:false);host=nil;save("reopening-offline")
             let offlineContext=PDFAnnotationContext(book:book,server:account.server,username:context.username,client:nil)
-            let offline=EPUBReadingModel(file:file,context:offlineContext)
+            let offline=EPUBReadingModel(file:file,context:offlineContext,preferences:testPreferences)
             let reopened=UIHostingController(rootView:LibraryEPUBReader(file:file,context:offlineContext,model:offline));reopened.modalPresentationStyle = .fullScreen
             parent.present(reopened,animated:false);host=reopened;try await wait(offline)
             guard let offlineWeb=descendants(reopened.view).compactMap({$0 as? WKWebView}).first else{throw EPUBHighlightError.invalidResponse}
@@ -243,7 +329,7 @@ enum EPUBReadingDeviceCheck {
             let removed=try await offlineWeb.evaluateJavaScript("!epubHighlights.getState().items.some(x=>x.id===\(idLiteral))") as? Bool
             checks["epub.offlineDelete"]=removed==true
             reopened.dismiss(animated:false);host=nil
-            let reconnected=EPUBReadingModel(file:file,context:context);try await reconnected.prepare();_=await reconnected.synchronize()
+            let reconnected=EPUBReadingModel(file:file,context:context,preferences:testPreferences);try await reconnected.prepare();_=await reconnected.synchronize()
             let final=try await client.epubHighlights(bookID:book.id,version:metadata.file_version)
             checks["epub.pendingDeleteSynced"] = !final.items.contains(where:{$0.id==added.id})
             checks["epub.otherHighlightsKept"]=original.items.allSatisfy{final.items.contains($0)}

@@ -60,6 +60,7 @@
 "Could not open handwriting storage. %@" = "Could not open handwriting storage. %@";
 "Could not open this EPUB or its highlights." = "Could not open this EPUB or its highlights.";
 "Could not prepare offline access. Check iCloud and try again." = "Could not prepare offline access. Check iCloud and try again.";
+"Could not prepare page turns. Tap Retry." = "Could not prepare page turns. Tap Retry.";
 "Could not remove offline access on this iPad." = "Could not remove offline access on this iPad.";
 "Could not remove the local file. Please try again." = "Could not remove the local file. Please try again.";
 "Could not save handwriting. Keep this page open and retry." = "Could not save handwriting. Keep this page open and retry.";
@@ -83,9 +84,12 @@
 "Handwriting needs a library identity." = "Handwriting needs a library identity.";
 "Handwriting synced with Web." = "Handwriting synced with Web.";
 "Hide controls" = "Hide controls";
+"Highlights" = "Highlights";
+"Horizontal page turn" = "Horizontal page turn";
 "IN YOUR LIBRARY" = "IN YOUR LIBRARY";
 "In iCloud" = "In iCloud";
 "In iCloud · %@" = "In iCloud · %@";
+"Larger text" = "Larger text";
 "Load more" = "Load more";
 "Loading books..." = "Loading books...";
 "Loading details..." = "Loading details...";
@@ -95,6 +99,7 @@
 "Make available offline" = "Make available offline";
 "Navigate PDF" = "Navigate PDF";
 "New local changes remain. Tap Sync again." = "New local changes remain. Tap Sync again.";
+"Next page" = "Next page";
 "No books prepared for offline access yet." = "No books prepared for offline access yet.";
 "No conversion jobs" = "No conversion jobs";
 "No desktop annotations" = "No desktop annotations";
@@ -112,6 +117,7 @@
 "PDF is ready for reading and annotation." = "PDF is ready for reading and annotation.";
 "Page" = "Page";
 "Page %lld" = "Page %lld";
+"Page %lld of %lld" = "Page %lld of %lld";
 "Page number · 1–%lld" = "Page number · 1–%lld";
 "Page sizing" = "Page sizing";
 "Pages" = "Pages";
@@ -121,6 +127,7 @@
 "Pencil handwriting" = "Pencil handwriting";
 "Preparing offline access · %@" = "Preparing offline access · %@";
 "Preparing offline access..." = "Preparing offline access...";
+"Previous page" = "Previous page";
 "Publish this iPad's copy" = "Publish this iPad's copy";
 "Queued" = "Queued";
 "Read" = "Read";
@@ -128,6 +135,7 @@
 "Read PDF" = "Read PDF";
 "Read and annotate" = "Read and annotate";
 "Reading direction" = "Reading direction";
+"Reading mode" = "Reading mode";
 "Reading settings" = "Reading settings";
 "Reconnect with saved login" = "Reconnect with saved login";
 "Refresh book formats and try the conversion again." = "Refresh book formats and try the conversion again.";
@@ -159,16 +167,19 @@
 "Server handwriting loaded. Local recovery copies kept." = "Server handwriting loaded. Local recovery copies kept.";
 "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad." = "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad.";
 "Shared folder selected. Connect to your library once to prepare books for offline access." = "Shared folder selected. Connect to your library once to prepare books for offline access.";
+"Show reading controls" = "Show reading controls";
 "Sign in" = "Sign in";
 "Sign-in was not accepted. Check your credentials and whether password sign-in is enabled." = "Sign-in was not accepted. Check your credentials and whether password sign-in is enabled.";
 "Signed in, but login information could not be saved. Please sign in again next time." = "Signed in, but login information could not be saved. Please sign in again next time.";
 "Signing in..." = "Signing in...";
 "Size unavailable" = "Size unavailable";
+"Smaller text" = "Smaller text";
 "Start cloud conversion" = "Start cloud conversion";
 "Swipe pages" = "Swipe pages";
 "Swipe to turn pages" = "Swipe to turn pages";
 "Sync" = "Sync";
 "Syncing handwriting…" = "Syncing handwriting…";
+"Text size" = "Text size";
 "The annotation service returned an invalid response. Your changes are kept locally." = "The annotation service returned an invalid response. Your changes are kept locally.";
 "The download is incomplete. Please try again." = "The download is incomplete. Please try again.";
 "The file may be damaged or password-protected." = "The file may be damaged or password-protected.";
@@ -193,6 +204,7 @@
 "Untitled section" = "Untitled section";
 "Use server copy" = "Use server copy";
 "Username" = "Username";
+"Vertical scroll" = "Vertical scroll";
 "Welcome to your library" = "Welcome to your library";
 "Your account cannot access this resource." = "Your account cannot access this resource.";
 "Your collection, always close." = "Your collection, always close.";

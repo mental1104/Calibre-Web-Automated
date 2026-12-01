@@ -1,5 +1,7 @@
 # EPUB reading and text highlights
 
+Build 11 adds an optional horizontal native paper-curl mode alongside vertical scrolling; see [EPUB-PAGE-CURL.md](EPUB-PAGE-CURL.md). Highlight identity and persistence are shared across both modes.
+
 Build 10 adds **Read EPUB and highlight** beside the EPUB format in book details. Downloading then opens the EPUB directly; existing offline EPUBs open from Offline library. Long-press/drag to select text and tap Yellow, Green, Blue or Pink. Highlights can be revisited or deleted from the list. Pencil hand-drawing remains a separate PDF action. EPUB text highlights require no PDF conversion and do not change the primary-format preference.
 
 The iPad reader bundles the same EPUB.js and JSZip engines already used by the Web reader. WKWebView runs with a nonpersistent website store, no account cookies, local app-owned assets and disabled EPUB scripted content. Original book data is supplied directly by the app. Book text, internal links, vertical reading, font-size controls and reading position are available offline; the network is used only by the native authenticated annotation client. Current reader limit: EPUB archives smaller than 50 MB. DRM-protected EPUBs are unsupported. Third-party licenses are bundled with the engines.

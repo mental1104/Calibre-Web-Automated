@@ -49,5 +49,6 @@ public enum EPUBHighlightError: LocalizedError {
     }
 }
 public enum EPUBReaderAssets {
+    public static var paper: URL { Bundle.module.url(forResource:"paper",withExtension:"html",subdirectory:"EPUBReader")! }
     public static var index: URL { Bundle.module.url(forResource:"index",withExtension:"html",subdirectory:"EPUBReader")! }
 }

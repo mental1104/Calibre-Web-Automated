@@ -41,4 +41,13 @@ final class EPUBHighlightTests: XCTestCase {
         XCTAssertThrowsError(try BookDownloadValidation.response(wrong,requestURL:url,loginURL:login))
     }
 
+    func testPaperAndVerticalReadersHaveSeparateBundledEntryPoints() throws {
+        let vertical=try String(contentsOf:EPUBReaderAssets.index)
+        let paper=try String(contentsOf:EPUBReaderAssets.paper)
+        XCTAssertNotEqual(EPUBReaderAssets.index,EPUBReaderAssets.paper)
+        XCTAssertTrue(vertical.contains("flow:'scrolled-doc'"))
+        XCTAssertTrue(paper.contains("flow:'paginated'"))
+        XCTAssertTrue(paper.contains("allowScriptedContent:false"))
+    }
+
 }

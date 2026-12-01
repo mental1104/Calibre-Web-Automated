@@ -60,6 +60,7 @@
 "Could not open handwriting storage. %@" = "无法打开批注存储。%@";
 "Could not open this EPUB or its highlights." = "无法打开这本 EPUB 或其高亮记录。";
 "Could not prepare offline access. Check iCloud and try again." = "无法下载离线图书，请检查 iCloud 后重试。";
+"Could not prepare page turns. Tap Retry." = "暂时无法准备翻页，请点按重试。";
 "Could not remove offline access on this iPad." = "无法从此 iPad 移除离线图书。";
 "Could not remove the local file. Please try again." = "无法移除本机文件，请重试。";
 "Could not save handwriting. Keep this page open and retry." = "无法保存批注，请保持此页打开并重试。";
@@ -83,9 +84,12 @@
 "Handwriting needs a library identity." = "请先连接书库以使用批注。";
 "Handwriting synced with Web." = "批注已与网页端同步。";
 "Hide controls" = "隐藏工具栏";
+"Highlights" = "高亮列表";
+"Horizontal page turn" = "横向翻页";
 "IN YOUR LIBRARY" = "你的藏书";
 "In iCloud" = "在 iCloud 中";
 "In iCloud · %@" = "在 iCloud 中 · %@";
+"Larger text" = "增大字号";
 "Load more" = "载入更多";
 "Loading books..." = "正在载入图书…";
 "Loading details..." = "正在载入详情…";
@@ -95,6 +99,7 @@
 "Make available offline" = "保存到本机";
 "Navigate PDF" = "文档导航";
 "New local changes remain. Tap Sync again." = "本机还有新的修改，请再次点“同步”。";
+"Next page" = "下一页";
 "No books prepared for offline access yet." = "还没有下载可供离线阅读的图书。";
 "No conversion jobs" = "暂无转换任务";
 "No desktop annotations" = "暂无电脑端批注";
@@ -112,6 +117,7 @@
 "PDF is ready for reading and annotation." = "PDF 已就绪，可以开始阅读与批注。";
 "Page" = "页码";
 "Page %lld" = "第 %lld 页";
+"Page %lld of %lld" = "第 %lld 页，共 %lld 页";
 "Page number · 1–%lld" = "页码范围：1–%lld";
 "Page sizing" = "页面缩放";
 "Pages" = "页面";
@@ -121,6 +127,7 @@
 "Pencil handwriting" = "Pencil 手写批注";
 "Preparing offline access · %@" = "正在下载离线图书 · %@";
 "Preparing offline access..." = "正在下载离线图书…";
+"Previous page" = "上一页";
 "Publish this iPad's copy" = "同步此 iPad 的版本";
 "Queued" = "等待中";
 "Read" = "阅读";
@@ -128,6 +135,7 @@
 "Read PDF" = "阅读 PDF";
 "Read and annotate" = "阅读与批注";
 "Reading direction" = "阅读方式";
+"Reading mode" = "阅读模式";
 "Reading settings" = "阅读设置";
 "Reconnect with saved login" = "使用已保存的信息重新连接";
 "Refresh book formats and try the conversion again." = "请刷新书籍格式后重试转换。";
@@ -159,16 +167,19 @@
 "Server handwriting loaded. Local recovery copies kept." = "已载入服务器批注，本机恢复副本已保留。";
 "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad." = "无法访问共享文件夹，请重新选择 iCloud 云盘文件夹。离线图书仍保留在此 iPad。";
 "Shared folder selected. Connect to your library once to prepare books for offline access." = "已选择共享文件夹。连接书库后即可下载图书供离线阅读。";
+"Show reading controls" = "显示阅读工具栏";
 "Sign in" = "登录";
 "Sign-in was not accepted. Check your credentials and whether password sign-in is enabled." = "登录未成功，请检查账号密码，并确认服务器已启用密码登录。";
 "Signed in, but login information could not be saved. Please sign in again next time." = "已登录，但无法保存登录信息。下次使用时请重新登录。";
 "Signing in..." = "正在登录…";
 "Size unavailable" = "大小未知";
+"Smaller text" = "缩小字号";
 "Start cloud conversion" = "开始云端转换";
 "Swipe pages" = "左右翻页";
 "Swipe to turn pages" = "左右滑动翻页";
 "Sync" = "同步";
 "Syncing handwriting…" = "正在同步批注…";
+"Text size" = "字号";
 "The annotation service returned an invalid response. Your changes are kept locally." = "批注服务返回了无效响应，你的修改已保存在本机。";
 "The download is incomplete. Please try again." = "文件下载不完整，请重试。";
 "The file may be damaged or password-protected." = "文件可能已损坏或设有密码保护。";
@@ -193,6 +204,7 @@
 "Untitled section" = "未命名章节";
 "Use server copy" = "使用服务器版本";
 "Username" = "用户名";
+"Vertical scroll" = "纵向滚动";
 "Welcome to your library" = "欢迎来到你的书库";
 "Your account cannot access this resource." = "你的账号无权访问此资源。";
 "Your collection, always close." = "你的藏书，随时在身边。";

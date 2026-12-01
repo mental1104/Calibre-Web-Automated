@@ -103,6 +103,9 @@ final class LoginModel: ObservableObject {
         await restoreAndSignIn()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-annotation-service-check") { await verifyAnnotationService() }
+        if ProcessInfo.processInfo.arguments.contains("--live-epub-curl-check"), let client, let account {
+            Task { await EPUBPageCurlDeviceCheck.run(client:client,account:account) }
+        }
         if ProcessInfo.processInfo.arguments.contains("--live-epub-check"), let client, let account {
             Task { await EPUBReadingDeviceCheck.run(client:client,account:account) }
         }

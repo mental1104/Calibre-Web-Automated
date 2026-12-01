@@ -17,3 +17,5 @@ Build 8 verification: 173 keys in all three languages; 47 Swift tests, 30 per-la
 Build 9 extends the shared tables to 195 keys, adding cloud conversion, queue, Pencil gating and desktop annotation labels. Source coverage and placeholder parity remain tested.
 
 Build 10 adds EPUB reader/highlight actions and messages (201 shared native keys). The shared EPUB selection toolbar independently follows the same Chinese/English choice in Web and iPad.
+
+Build 11 has 213 shared native keys and adds the reading-mode chooser, horizontal page labels, font controls and paging errors. Vertical reader resources are unchanged; horizontal controls follow the same system language.

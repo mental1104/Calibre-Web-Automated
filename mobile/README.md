@@ -15,7 +15,7 @@
 
 现有接口的覆盖范围，以及阅读、批注和进度同步需要补充的接口，须在开发前核实。
 
-最新阅读功能：[EPUB 阅读与文字高亮](EPUB-HIGHLIGHTS.md)、[PDF 手写批注](PDF-ANNOTATIONS.md)、[云端转换](CLOUD-CONVERSIONS.md)。
+最新阅读功能：[纵向滚动与横向纸张卷页](EPUB-PAGE-CURL.md)、[EPUB 阅读与文字高亮](EPUB-HIGHLIGHTS.md)、[PDF 手写批注](PDF-ANNOTATIONS.md)、[云端转换](CLOUD-CONVERSIONS.md)。
 
 ## 当前状态
 
