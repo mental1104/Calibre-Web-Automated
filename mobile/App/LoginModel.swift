@@ -1,8 +1,50 @@
 import Foundation
 import Combine
+import Security
 import LibraryConnection
 
-/// 在主线程管理一次登录和连接状态；密码只保留在输入状态中，提交结束后清除。
+/// 使用本机钥匙串保存成功登录的凭据；表单密码在提交后清除。
+private struct SavedLogin: Codable {
+    let address: String
+    let username: String
+    let password: String
+}
+
+/// 凭据不参与 iCloud 同步或设备迁移，仅在本机解锁后可读。
+private struct LoginKeychain {
+    let service: String
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service, kSecAttrAccount as String: "saved-login"]
+    }
+    func load() -> SavedLogin? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(SavedLogin.self, from: data)
+    }
+    func save(_ login: SavedLogin) throws {
+        let data = try JSONEncoder().encode(login)
+        let attributes: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+    func clear() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+    }
+}
+
+/// 在主线程管理登录、自动重连和用户主动退出。
 @MainActor
 final class LoginModel: ObservableObject {
     @Published var address = ""
@@ -12,6 +54,116 @@ final class LoginModel: ObservableObject {
     @Published private(set) var account: LibraryAccount?
     @Published private(set) var errorMessage: String?
     @Published private(set) var client: LibraryClient?
+
+    @Published var credentialWarning: String?
+    @Published private(set) var savedLoginAvailable = false
+    private var didRestore = false
+    private let keychain: LoginKeychain
+    private let remembersLogin: Bool
+
+    init() {
+        #if DEBUG
+        let fixture = ProcessInfo.processInfo.arguments.contains("--ui-library-fixture")
+        remembersLogin = !fixture || ProcessInfo.processInfo.arguments.contains("--ui-remember-login")
+        keychain = LoginKeychain(service: fixture ? "com.mental1104.LibraryPad.login.ui-tests" : "com.mental1104.LibraryPad.login")
+        if fixture && ProcessInfo.processInfo.arguments.contains("--ui-reset-saved-login") { try? keychain.clear() }
+        #else
+        remembersLogin = true
+        keychain = LoginKeychain(service: "com.mental1104.LibraryPad.login")
+        #endif
+        if remembersLogin, let saved = keychain.load() {
+            address = saved.address
+            username = saved.username
+            savedLoginAvailable = true
+        }
+    }
+
+    var isDeviceCheck: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("--ui-device-check")
+        #else
+        return false
+        #endif
+    }
+
+    /// 正常启动恢复登录；Debug 真机检查使用独立钥匙串和固定虚构账号。
+    func start() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-device-check") {
+            await runDeviceCheck()
+            return
+        }
+        #endif
+        await restoreAndSignIn()
+    }
+
+    #if DEBUG
+    /// 不记录任何凭据或响应正文；跨真实进程重启验证保存、恢复、断网保留和清除。
+    private func runDeviceCheck() async {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("--ui-library-fixture"), args.contains("--ui-remember-login") else { return }
+        var checks: [String: Bool] = [:]
+        if args.contains("--ui-pdf-reader-check") {
+            checks = await PDFReaderDeviceCheck.run()
+        } else if args.contains("--ui-check-seed") {
+            address = "https://library.example"; username = "reader"; password = "fixture-password"
+            await signIn()
+            checks["seed.signedIn"] = account != nil
+            checks["seed.saved"] = keychain.load()?.password == "fixture-password"
+            checks["seed.formPasswordCleared"] = password.isEmpty
+        } else if args.contains("--ui-check-clear") {
+            disconnect()
+            checks["clear.deleted"] = keychain.load() == nil
+            checks["clear.disconnected"] = account == nil && client == nil
+        } else if args.contains("--ui-check-empty") {
+            await restoreAndSignIn()
+            checks["empty.noAutoLogin"] = account == nil && keychain.load() == nil
+        } else {
+            await restoreAndSignIn()
+            if args.contains("--ui-offline-only") {
+                checks["network.retained"] = keychain.load() != nil
+                checks["network.retryAvailable"] = savedLoginAvailable && !isSigningIn && errorMessage != nil
+            } else {
+                checks["restore.autoLogin"] = account != nil
+                if let account, let client {
+                    let library = LibraryModel(client: client, account: account, offline: OfflineLibraryModel(), onExpired: {})
+                    await library.loadShelves()
+                    checks["shelves.catalog"] = library.shelves.count == 1 && library.smartLists.count == 1 && library.shelfError == nil
+                    library.selectShelf(library.smartLists.first)
+                    await library.load()
+                    checks["shelves.smartBooks"] = library.books.first?.title == "Orbit Atlas" && library.errorMessage == nil
+                    if let book = library.books.first {
+                        let detail = try? await library.detail(for: book)
+                        checks["shelves.detail"] = detail?.formats.count == 2
+                    }
+                    library.selectShelf(library.shelves.first)
+                    await library.load()
+                    checks["shelves.regularBooks"] = library.books.count == 1 && library.errorMessage == nil
+                }
+            }
+        }
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-device-check.json")
+        if let data = try? JSONEncoder().encode(checks) { try? data.write(to: file, options: .atomic) }
+    }
+    #endif
+
+    /// 启动时只尝试一次；网络失败保留凭据，用户可稍后重试。
+    func restoreAndSignIn() async {
+        guard !didRestore else { return }
+        didRestore = true
+        guard remembersLogin, let saved = keychain.load() else { return }
+        address = saved.address
+        username = saved.username
+        password = saved.password
+        await signIn()
+    }
+
+    /// 网络恢复后无需重输密码；明确选择已保存账号再重新连接。
+    func retrySavedSignIn() async {
+        guard !isSigningIn, let saved = keychain.load() else { return }
+        address = saved.address; username = saved.username; password = saved.password
+        await signIn()
+    }
 
     /// 返回是否具备最基本的提交条件；完整地址校验交给适配层。
     var canSignIn: Bool {
@@ -24,6 +176,7 @@ final class LoginModel: ObservableObject {
         guard canSignIn else { return }
         isSigningIn = true
         errorMessage = nil
+        let submittedPassword = password
         defer { isSigningIn = false; password = "" }
         do {
             let connection: LibraryClient
@@ -36,17 +189,36 @@ final class LoginModel: ObservableObject {
             #endif
             let result = try await connection.signIn(username: username, password: password)
             try Task.checkCancellation()
+            if remembersLogin {
+                do {
+                    try keychain.save(SavedLogin(address: result.server.absoluteString, username: result.username, password: submittedPassword))
+                    savedLoginAvailable = true
+                }
+                catch { credentialWarning = "Signed in, but login information could not be saved. Please sign in again next time." }
+            }
             client = connection
             account = result
         } catch is CancellationError {
             // 关闭或取消页面时不将取消显示为账号错误。
         } catch {
+            if remembersLogin, (error as? LoginError) == .rejected {
+                do { try keychain.clear(); savedLoginAvailable = false }
+                catch { credentialWarning = "Saved login information could not be removed." }
+            }
             errorMessage = (error as? LoginError)?.errorDescription ?? "Could not connect. Check the server address and your network."
         }
     }
 
-    /// 断开本地会话并返回登录页；保留地址和用户名以便重新连接。
+    /// 主动断开时删除已保存凭据，避免下次启动自动重新登录。
     func disconnect() {
+        if remembersLogin {
+            do { try keychain.clear(); savedLoginAvailable = false }
+            catch { credentialWarning = "Saved login information could not be removed. Please try disconnecting again." }
+        }
+        clearSession()
+    }
+
+    private func clearSession() {
         client?.disconnect()
         client = nil
         account = nil
@@ -56,7 +228,7 @@ final class LoginModel: ObservableObject {
 
     /// 清理失效会话并在登录页说明返回原因；不将权限不足误判为过期。
     func sessionExpired() {
-        disconnect()
+        clearSession()
         errorMessage = LibraryReadError.sessionExpired.errorDescription
     }
 }

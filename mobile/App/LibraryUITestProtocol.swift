@@ -21,6 +21,18 @@ final class LibraryUITestProtocol: URLProtocol {
             return
         }
         let path = url.path
+        if path.hasPrefix("/opds/") {
+            let body: String
+            if path == "/opds/shelfindex" {
+                body = "<entry><title>Reading shelf</title><id>/opds/shelf/1</id><link rel='subsection' href='/opds/shelf/1'/></entry>"
+            } else if path == "/opds/magicshelfindex" {
+                body = "<entry><title>✨ Recently added</title><id>/opds/magicshelf/2</id><link rel='subsection' href='/opds/magicshelf/2'/></entry>"
+            } else {
+                body = "<entry><title>Orbit Atlas</title><id>urn:uuid:11111111-1111-4111-8111-111111111111</id><author><name>Ada</name></author><link rel='http://opds-spec.org/image' href='/opds/cover/1'/></entry>"
+            }
+            respond(url: url, body: "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'>\(body)</feed>", type: "application/atom+xml")
+            return
+        }
         if path == "/login" {
             if request.httpMethod == "POST" {
                 respond(url: URL(string: "https://library.example/")!, body: "", type: "text/html")
@@ -88,13 +100,17 @@ final class LibraryUITestProtocol: URLProtocol {
     /// 同步响应无后台任务需要停止。
     override func stopLoading() {}
 
-    /// 生成带正确交叉引用偏移的单页 PDF，供真实系统离线预览，不用伪文件头代替阅读验收。
-    /// - Returns: 包含 Orbit Atlas 文字的可打开 PDF，剩余空白由响应层补齐。
+    /// 生成可由 PDFKit 实际渲染的文档，多页场景验证手势和旋转。
     private static func pdfDocument() -> Data {
-        let stream = "BT /F1 24 Tf 72 720 Td (Orbit Atlas) Tj ET"
-        let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-                       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Length \(stream.utf8.count) >>\nstream\n\(stream)\nendstream"]
+        let count = ProcessInfo.processInfo.arguments.contains("--ui-multipage-pdf") ? 3 : 1
+        let kids = (0..<count).map { "\(4 + $0 * 2) 0 R" }.joined(separator: " ")
+        var objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [\(kids)] /Count \(count) >>",
+                       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        for index in 0..<count {
+            let stream = "BT /F1 24 Tf 72 720 Td (Orbit Atlas - Page \(index + 1)) Tj ET"
+            objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents \(5 + index * 2) 0 R >>")
+            objects.append("<< /Length \(stream.utf8.count) >>\nstream\n\(stream)\nendstream")
+        }
         var text = "%PDF-1.4\n"
         var offsets: [Int] = []
         for (index, object) in objects.enumerated() {
@@ -102,9 +118,9 @@ final class LibraryUITestProtocol: URLProtocol {
             text += "\(index + 1) 0 obj\n\(object)\nendobj\n"
         }
         let xref = text.utf8.count
-        text += "xref\n0 6\n0000000000 65535 f \n"
+        text += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for offset in offsets { text += String(format: "%010d 00000 n \n", offset) }
-        text += "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        text += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
         return Data(text.utf8)
     }
 

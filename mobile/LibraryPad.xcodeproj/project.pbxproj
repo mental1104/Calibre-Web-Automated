@@ -87,7 +87,7 @@
             buildSettings = {
                 CODE_SIGN_STYLE = Automatic;
                 DEVELOPMENT_TEAM = 2FASXSF48C;
-                CURRENT_PROJECT_VERSION = 1;
+                CURRENT_PROJECT_VERSION = 3;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_KEY_CFBundleDisplayName = Library;
                 INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
@@ -110,7 +110,7 @@
             buildSettings = {
                 CODE_SIGN_STYLE = Automatic;
                 DEVELOPMENT_TEAM = 2FASXSF48C;
-                CURRENT_PROJECT_VERSION = 1;
+                CURRENT_PROJECT_VERSION = 3;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_KEY_CFBundleDisplayName = Library;
                 INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";

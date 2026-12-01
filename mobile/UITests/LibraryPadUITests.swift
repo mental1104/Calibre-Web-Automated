@@ -9,6 +9,48 @@ final class LibraryPadUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    /// 真正终止并重启 App，验证钥匙串恢复；主动断开后不再自动登录。
+    func testRememberLoginAcrossRelaunchAndForgetOnDisconnect() {
+        let app = signInToFixture(arguments: ["--ui-remember-login", "--ui-reset-saved-login"])
+        app.terminate()
+        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login"]
+        app.launch()
+        XCTAssertTrue(app.scrollViews["bookList"].waitForExistence(timeout: 20))
+        app.terminate()
+        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login", "--ui-offline-only"]
+        app.launch()
+        XCTAssertTrue(app.buttons["reconnectSavedLogin"].waitForExistence(timeout: 20))
+        app.terminate()
+        app.launchArguments = ["--ui-library-fixture", "--ui-remember-login"]
+        app.launch()
+        XCTAssertTrue(app.scrollViews["bookList"].waitForExistence(timeout: 20))
+        app.buttons["Account"].tap()
+        app.buttons["disconnectLibrary"].tap()
+        XCTAssertTrue(app.buttons["signInButton"].waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["signInButton"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["signInButton"].isEnabled)
+        XCTAssertFalse(app.buttons["reconnectSavedLogin"].exists)
+    }
+
+    /// 侧栏展示两类服务端列表；进入智能列表并打开真实详情流程。
+    func testBrowseSmartListAndShelf() {
+        let app = signInToFixture()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let smart = app.buttons["shelf-magicshelf-2"]
+        if !smart.waitForExistence(timeout: 10) { app.buttons["Toggle Sidebar"].tap() }
+        XCTAssertTrue(smart.waitForExistence(timeout: 10))
+        smart.tap()
+        XCTAssertTrue(app.staticTexts["1 books"].waitForExistence(timeout: 10))
+        openFirstBook(app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let shelf = app.buttons["shelf-shelf-1"]
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10))
+        shelf.tap()
+        XCTAssertTrue(app.staticTexts["1 books"].waitForExistence(timeout: 10))
+    }
+
     /// 空表单不可提交，完整填写后才允许登录。
     func testSignInRequiresAllFields() {
         let app = XCUIApplication()
@@ -193,6 +235,47 @@ final class LibraryPadUITests: XCTestCase {
         image.name = "iPad Accessibility Text Details"
         image.lifetime = .keepAlways
         add(image)
+    }
+
+    /// 真正滑动 PDF 页面并旋转屏幕，验证页码和当前页面均保持。
+    func testPDFSwipePagingAndRotation() {
+        let app = signInToFixture(arguments: ["--ui-multipage-pdf"])
+        openFirstBook(app)
+        let detail = app.scrollViews["bookDetail"]
+        XCTAssertTrue(app.staticTexts["formatSize-PDF"].waitForExistence(timeout: 10))
+        let remove = app.buttons["removeDownload-PDF"]
+        if remove.exists { reveal(remove, in: detail); remove.tap() }
+        let read = app.buttons["read-PDF"]
+        XCTAssertTrue(read.waitForExistence(timeout: 15))
+        reveal(read, in: detail)
+        read.tap()
+        let page = app.staticTexts["pdfCurrentPage"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        func expectPage(_ value: String) {
+            let predicate = NSPredicate(format: "label == %@", value)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: page)], timeout: 10), .completed)
+        }
+        expectPage("1 / 3")
+        let canvas = app.descendants(matching: .any)["offlinePDFReader"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        canvas.swipeLeft()
+        expectPage("2 / 3")
+        waitForOrientation(.landscapeLeft, app: app)
+        expectPage("2 / 3")
+        canvas.swipeLeft()
+        expectPage("3 / 3")
+        canvas.swipeRight()
+        expectPage("2 / 3")
+        let landscape = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        landscape.name = "PDF page 2 landscape"; landscape.lifetime = .keepAlways; add(landscape)
+        waitForOrientation(.portrait, app: app)
+        expectPage("2 / 3")
+        let portrait = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        portrait.name = "PDF page 2 portrait"; portrait.lifetime = .keepAlways; add(portrait)
+        app.buttons["closePDFReader"].tap()
+        XCTAssertTrue(app.staticTexts["detailTitle"].waitForExistence(timeout: 10))
+        reveal(remove, in: detail)
+        remove.tap()
     }
 
     /// 准备后重启并阻断网络，无需登录即可在离线书库找到和打开 PDF；移除只影响本机。

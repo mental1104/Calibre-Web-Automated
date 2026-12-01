@@ -271,6 +271,102 @@ public final class LibraryClient {
         return data
     }
 
+    /// 复用服务端 OPDS 权限与规则，不把智能列表规则复制到设备端。
+    public func shelves(kind: LibraryShelf.Kind) async throws -> [LibraryShelf] {
+        let endpoint = kind == .shelf ? "shelfindex" : "magicshelfindex"
+        let feed = try await shelfFeed(path: "opds/" + endpoint, offset: 0)
+        // 现有服务端目录索引返回完整列表；忽略其重复分页链接。
+        var seen = Set<Int>()
+        return try feed.entries.map { entry in
+            guard let link = entry.links.first(where: { $0.rel == "subsection" }),
+                  let url = URL(string: link.href, relativeTo: server)?.absoluteURL,
+                  LoginRedirectPolicy(server: server).allows(url),
+                  let number = Int(url.lastPathComponent), number > 0,
+                  url.path == server.appendingPathComponent("opds/\(kind.rawValue)/\(number)").path else {
+                throw LibraryReadError.invalidResponse
+            }
+            return LibraryShelf(number: number, title: entry.title, kind: kind)
+        }.filter { seen.insert($0.number).inserted }
+    }
+
+    /// 智能列表每次由服务端重算；搜索遍历目录分页以覆盖尚未加载的书目。
+    public func shelfBooks(_ shelf: LibraryShelf, query: String = "", offset: Int = 0) async throws -> LibraryShelfPage {
+        guard shelf.number > 0, offset >= 0 else { throw LibraryReadError.invalidResponse }
+        let path = "opds/\(shelf.kind.rawValue)/\(shelf.number)"
+        var cursor = offset
+        var matches: [LibraryBook] = []
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        while true {
+            try Task.checkCancellation()
+            let feed = try await shelfFeed(path: path, offset: cursor)
+            for entry in feed.entries {
+                let uuid = entry.identifier.replacingOccurrences(of: "urn:uuid:", with: "")
+                guard UUID(uuidString: uuid) != nil else { throw LibraryReadError.invalidResponse }
+                let links = entry.links.compactMap { link -> URL? in
+                    guard let url = URL(string: link.href, relativeTo: server)?.absoluteURL,
+                          LoginRedirectPolicy(server: server).allows(url) else { return nil }
+                    return url
+                }
+                let prefix = server.appendingPathComponent("opds").path + "/"
+                var number: Int?
+                for link in links where link.path.hasPrefix(prefix) {
+                    let parts = String(link.path.dropFirst(prefix.count)).split(separator: "/")
+                    if parts.count >= 2, ["cover", "download"].contains(String(parts[0])), let id = Int(parts[1]), id > 0 { number = id; break }
+                }
+                // 无封面、无文件的书目仍可存在，用 Companion 查回数字身份。
+                if number == nil {
+                    guard let companionAuthorization else { throw LibraryReadError.sessionExpired }
+                    var request = URLRequest(url: server.appendingPathComponent("ajax/book").appendingPathComponent(uuid))
+                    request.setValue(companionAuthorization, forHTTPHeaderField: "Authorization")
+                    let data = try await read(request, image: false)
+                    let detail = try JSONDecoder().decode(CompanionBook.self, from: data)
+                    guard detail.uuid.lowercased() == uuid.lowercased(), detail.application_id > 0 else { throw LibraryReadError.invalidResponse }
+                    number = detail.application_id
+                }
+                let authors = entry.authors.joined(separator: " & ")
+                if search.isEmpty || (entry.title + " " + authors).localizedCaseInsensitiveContains(search) {
+                    matches.append(LibraryBook(id: number!, uuid: uuid, title: entry.title, authors: authors, series: nil, series_index: nil))
+                }
+            }
+            var nextOffset: Int?
+            if let href = feed.next {
+                guard let url = URL(string: href, relativeTo: server)?.absoluteURL,
+                      LoginRedirectPolicy(server: server).allows(url), url.path == server.appendingPathComponent(path).path,
+                      let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                      let text = items.first(where: { $0.name == "offset" })?.value,
+                      let next = Int(text), next > cursor else { throw LibraryReadError.invalidResponse }
+                nextOffset = next
+            }
+            if search.isEmpty || !matches.isEmpty || nextOffset == nil {
+                return LibraryShelfPage(books: matches, nextOffset: nextOffset)
+            }
+            cursor = nextOffset!
+        }
+    }
+
+    private func shelfFeed(path: String, offset: Int) async throws -> ShelfFeed {
+        guard let companionAuthorization else { throw LibraryReadError.sessionExpired }
+        var components = URLComponents(url: server.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "offset", value: String(offset))]
+        var request = URLRequest(url: components.url!)
+        request.setValue(companionAuthorization, forHTTPHeaderField: "Authorization")
+        request.setValue("application/atom+xml", forHTTPHeaderField: "Accept")
+        let (data, raw) = try await session.data(for: request)
+        guard let response = raw as? HTTPURLResponse else { throw LibraryReadError.invalidResponse }
+        if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path { throw LibraryReadError.sessionExpired }
+        switch response.statusCode {
+        case 200: break
+        case 403: throw LibraryReadError.forbidden
+        case 404: throw LibraryReadError.missingBook
+        case 429: throw LibraryReadError.rateLimited
+        case 500...599: throw LoginError.serverFailure
+        default: throw LibraryReadError.invalidResponse
+        }
+        guard response.url?.path == components.path,
+              ["application/atom+xml", "application/xml", "text/xml"].contains(response.mimeType?.lowercased() ?? "") else { throw LibraryReadError.invalidResponse }
+        return try ShelfFeed.decode(data)
+    }
+
     /// 清空本会话 Cookie 并取消请求；只清理当前客户端，不请求服务端 /logout。
     public func disconnect() {
         companionAuthorization = nil

@@ -2,6 +2,7 @@ import SwiftUI
 import LibraryConnection
 import CryptoKit
 import PDFKit
+import UIKit
 import UniformTypeIdentifiers
 
 /// 管理本机离线书库和 iCloud 副本发现；本机可用状态始终由完整本地文件决定。
@@ -334,7 +335,7 @@ struct OfflineLibraryView: View {
             .navigationTitle("Offline library")
             .toolbar { Button("Done") { dismiss() } }
             .fullScreenCover(item: $preview) { record in
-                if let file = model.file(record) { OfflinePDFReader(file: file, title: record.book.title) }
+                if let file = model.file(record) { LibraryPDFReader(file: file, title: record.book.title) }
             }
             .fileImporter(isPresented: $chooseFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
                 do {
@@ -350,32 +351,41 @@ struct OfflineLibraryView: View {
     }
 }
 
-/// 离线 PDF 阅读页直接解析本机副本，提供明确的加载失败状态与可验证的页数。
-private struct OfflinePDFReader: View {
+/// 两个阅读入口共用同一个原生 PDFKit 阅读器。
+struct PDFReadingFile: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+/// 全屏逐页阅读；页码由 PDFKit 当前页面驱动。
+struct LibraryPDFReader: View {
     @State private var document: PDFDocument?
+    @State private var currentPage = 1
     let title: String
     @Environment(\.dismiss) private var dismiss
 
-    /// 解析选中的本机 PDF，不访问网络或改写原书。
-    /// - Parameters:
-    ///   - file: 已完成离线准备的 PDF 文件。
-    ///   - title: 书目标题，用于阅读导航。
     init(file: URL, title: String) {
         _document = State(initialValue: PDFDocument(url: file))
         self.title = title
     }
 
-    /// 返回原生 PDF 阅读画布；损坏或加密文件无法解析时保留可返回的错误页面。
     var body: some View {
         NavigationStack {
             Group {
-                if let document, document.pageCount > 0 {
-                    OfflinePDFCanvas(document: document)
+                if let document, document.pageCount > 0, !document.isLocked {
+                    LibraryPDFCanvas(document: document, currentPage: $currentPage)
                         .safeAreaInset(edge: .bottom) {
-                            Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(10).background(LibraryStyle.background)
-                                .accessibilityIdentifier("offlinePDFPageCount")
+                            HStack {
+                                Text("Swipe left or right to turn pages")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(currentPage) / \(document.pageCount)")
+                                    .font(.subheadline.monospacedDigit())
+                                    .accessibilityIdentifier("pdfCurrentPage")
+                                Text(document.pageCount == 1 ? "1 page" : "\(document.pageCount) pages")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("offlinePDFPageCount")
+                            }.padding(12).background(LibraryStyle.background)
                         }
                 } else {
                     ContentUnavailableView("Could not open PDF", systemImage: "doc.text",
@@ -383,34 +393,121 @@ private struct OfflinePDFReader: View {
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { Button("Done") { dismiss() }.accessibilityIdentifier("closePDFReader") }
         }
         .tint(LibraryStyle.accent).preferredColorScheme(.dark)
     }
 }
 
-/// 将 PDFKit 的分页、缩放与文字选择能力嵌入 SwiftUI，不将页面转成图片。
-private struct OfflinePDFCanvas: UIViewRepresentable {
-    let document: PDFDocument
+/// 横竖屏或分屏改变画布大小时重新适配页面，同时保持当前页。
+final class ReadingPDFView: PDFView {
+    private var previousSize = CGSize.zero
+    override func layoutSubviews() {
+        let changed = bounds.size != previousSize && bounds.width > 0 && bounds.height > 0
+        let page = currentPage
+        previousSize = bounds.size
+        super.layoutSubviews()
+        if changed, document != nil {
+            autoScales = true
+            if let page { go(to: page) }
+        }
+    }
+}
 
-    /// 创建自动缩放的连续阅读画布，保留 PDFKit 的正文可访问和选择能力。
-    /// - Parameter context: SwiftUI 提供的当前渲染环境。
-    /// - Returns: 显示当前本机文档的原生 PDFView。
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
-        view.document = document
+/// 单页模式交给 PDFKit 的分页控制器处理滑动，保留原生缩放和文字选择。
+struct LibraryPDFCanvas: UIViewRepresentable {
+    let document: PDFDocument
+    @Binding var currentPage: Int
+
+    final class Coordinator: NSObject {
+        var page: Binding<Int>
+        init(page: Binding<Int>) { self.page = page }
+        @objc func pageChanged(_ notification: Notification) {
+            guard let view = notification.object as? PDFView else { return }
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let view, let document = view.document, let current = view.currentPage else { return }
+                let index = document.index(for: current)
+                if index != NSNotFound { self?.page.wrappedValue = index + 1 }
+            }
+        }
+        deinit { NotificationCenter.default.removeObserver(self) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(page: $currentPage) }
+
+    func makeUIView(context: Context) -> ReadingPDFView {
+        let view = ReadingPDFView()
+        Self.configure(view, document: document)
         view.accessibilityIdentifier = "offlinePDFReader"
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.pageChanged(_:)),
+                                               name: .PDFViewPageChanged, object: view)
         return view
     }
 
-    /// 仅在文档对象变化时替换内容，保留普通 SwiftUI 刷新前的缩放和当前位置。
-    /// - Parameters:
-    ///   - view: 当前 PDFView。
-    ///   - context: 当前 SwiftUI 渲染环境。
-    func updateUIView(_ view: PDFView, context: Context) {
+    /// 阅读界面与真机检查使用同一套 PDFKit 设置。
+    static func configure(_ view: ReadingPDFView, document: PDFDocument) {
+        view.displayMode = .singlePage
+        view.displayDirection = .horizontal
+        view.displaysPageBreaks = false
+        view.usePageViewController(true, withViewOptions: [UIPageViewController.OptionsKey.interPageSpacing: 16])
+        view.autoScales = true
+        view.backgroundColor = .black
+        view.document = document
+    }
+
+    func updateUIView(_ view: ReadingPDFView, context: Context) {
+        context.coordinator.page = $currentPage
         if view.document !== document { view.document = document }
     }
 }
+
+#if DEBUG
+/// 在真机的实际窗口渲染虚构三页文档，不读取用户 PDF 或登录凭据。
+@MainActor
+enum PDFReaderDeviceCheck {
+    static func run() async -> [String: Bool] {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        let data = renderer.pdfData { context in
+            for number in 1...3 {
+                context.beginPage()
+                ("PDF reader check - page \(number)" as NSString).draw(at: CGPoint(x: 50, y: 50), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+            }
+        }
+        guard let document = PDFDocument(data: data),
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let host = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?.view else {
+            return ["pdf.hostAvailable": false]
+        }
+        let view = ReadingPDFView(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        LibraryPDFCanvas.configure(view, document: document)
+        host.addSubview(view)
+        defer { view.removeFromSuperview() }
+        func settle() async {
+            view.setNeedsLayout(); view.layoutIfNeeded()
+            try? await Task.sleep(nanoseconds: 350_000_000)
+        }
+        func page() -> Int { view.currentPage.map { document.index(for: $0) + 1 } ?? 0 }
+        await settle()
+        var checks = ["pdf.threePages": document.pageCount == 3,
+                      "pdf.horizontalPaging": view.displayMode == .singlePage && view.displayDirection == .horizontal && view.isUsingPageViewController,
+                      "pdf.initialPage": page() == 1,
+                      "pdf.rendered": (document.page(at: 0)?.thumbnail(of: CGSize(width: 120, height: 160), for: .mediaBox).cgImage?.width ?? 0) > 0]
+        view.goToNextPage(nil)
+        await settle()
+        checks["pdf.nextPage"] = page() == 2
+        view.frame.size = CGSize(width: 800, height: 600)
+        await settle()
+        checks["pdf.landscapeKeepsPage"] = page() == 2 && view.scaleFactor > 0
+        view.goToNextPage(nil)
+        await settle()
+        checks["pdf.lastPage"] = page() == 3
+        view.goToPreviousPage(nil)
+        await settle()
+        checks["pdf.previousPage"] = page() == 2
+        view.frame.size = CGSize(width: 600, height: 800)
+        await settle()
+        checks["pdf.portraitKeepsPage"] = page() == 2 && view.scaleFactor > 0
+        return checks
+    }
+}
+#endif

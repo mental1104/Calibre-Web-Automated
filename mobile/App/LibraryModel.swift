@@ -11,6 +11,42 @@ enum BookDownloadState {
 @MainActor
 final class LibraryModel: ObservableObject {
     @Published var search = ""
+    @Published private(set) var selectedShelf: LibraryShelf?
+    @Published private(set) var shelves: [LibraryShelf] = []
+    @Published private(set) var smartLists: [LibraryShelf] = []
+    @Published private(set) var shelfError: String?
+    @Published private(set) var isLoadingShelves = false
+    var requestKey: String { (selectedShelf?.id ?? "all") + "\n" + search }
+    var navigationTitle: String { selectedShelf?.title ?? "Books" }
+    var countLabel: String { selectedShelf != nil && canLoadMore ? "\(total)+ books" : "\(total) books" }
+
+    /// 切换范围时立即使旧请求失效，防止上一书架响应写进新列表。
+    func selectShelf(_ shelf: LibraryShelf?) {
+        guard selectedShelf != shelf else { return }
+        generation += 1
+        selectedShelf = shelf
+        search = ""
+        books = []; total = 0; canLoadMore = false; errorMessage = nil
+    }
+
+    /// 两种目录独立读取，一种失败时仍展示另一种及明确重试入口。
+    func loadShelves() async {
+        guard !isLoadingShelves else { return }
+        isLoadingShelves = true
+        shelfError = nil
+        defer { isLoadingShelves = false }
+        for kind in [LibraryShelf.Kind.shelf, .magicshelf] {
+            do {
+                let items = try await client.shelves(kind: kind)
+                try Task.checkCancellation()
+                if kind == .shelf { shelves = items } else { smartLists = items }
+            } catch {
+                if Task.isCancelled { return }
+                if !handleSession(error) { shelfError = error.localizedDescription }
+            }
+        }
+    }
+
     @Published var selectedBook: LibraryBook?
     @Published private(set) var books: [LibraryBook] = []
     @Published private(set) var total = 0
@@ -66,16 +102,32 @@ final class LibraryModel: ObservableObject {
         failedAppend = append
         defer { if generation == requestGeneration { isLoading = false } }
         do {
-            let page = try await client.books(query: currentQuery, offset: offset)
+            let rows: [LibraryBook]
+            let pageTotal: Int
+            let followingOffset: Int
+            let more: Bool
+            if let shelf = selectedShelf {
+                let page = try await client.shelfBooks(shelf, query: currentQuery, offset: offset)
+                rows = page.books
+                pageTotal = (append ? books.count : 0) + rows.count
+                followingOffset = page.nextOffset ?? 0
+                more = page.nextOffset != nil
+            } else {
+                let page = try await client.books(query: currentQuery, offset: offset)
+                rows = page.rows
+                pageTotal = page.total
+                followingOffset = offset + rows.count
+                more = followingOffset < page.total
+            }
             try Task.checkCancellation()
             guard generation == requestGeneration else { return }
             let previous = append ? books : []
             var seen = Set(previous.map(\.id))
-            let fresh = page.rows.filter { seen.insert($0.id).inserted }
+            let fresh = rows.filter { seen.insert($0.id).inserted }
             books = previous + fresh
-            total = page.total
-            nextOffset = offset + page.rows.count
-            canLoadMore = nextOffset < page.total && !fresh.isEmpty
+            total = pageTotal
+            nextOffset = followingOffset
+            canLoadMore = more && (!fresh.isEmpty || selectedShelf != nil)
             if let selectedBook, !books.contains(where: { $0.id == selectedBook.id }) { self.selectedBook = nil }
         } catch {
             guard !Task.isCancelled, generation == requestGeneration else { return }

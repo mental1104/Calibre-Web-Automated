@@ -13,10 +13,15 @@ struct LoginView: View {
     /// 返回统一深色主题，沿用 Web caliBlur 外观，同时保留原生输入和导航行为。
     var body: some View {
         Group {
-            if let account = model.account, let client = model.client {
+            if model.isDeviceCheck { ProgressView("Checking app...") }
+            else if let account = model.account, let client = model.client {
                 LibraryView(client: client, account: account, offline: offline, onDisconnect: model.disconnect, onExpired: model.sessionExpired)
             } else { loginForm }
         }
+        .task { await model.start() }
+        .alert("Login information", isPresented: Binding(get: { model.credentialWarning != nil }, set: { if !$0 { model.credentialWarning = nil } })) {
+            Button("OK") { model.credentialWarning = nil }
+        } message: { Text(model.credentialWarning ?? "") }
         .tint(LibraryStyle.accent)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showOffline) { OfflineLibraryView(model: offline) }
@@ -90,6 +95,12 @@ struct LoginView: View {
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 12))
             .disabled(!model.canSignIn).accessibilityIdentifier("signInButton")
+            if model.savedLoginAvailable && !model.isSigningIn {
+                Button("Reconnect with saved login", systemImage: "key.fill") {
+                    focusedField = nil
+                    loginTask = Task { await model.retrySavedSignIn() }
+                }.accessibilityIdentifier("reconnectSavedLogin")
+            }
             Button("Offline library", systemImage: "books.vertical") { showOffline = true }
                 .frame(maxWidth: .infinity).accessibilityIdentifier("openOfflineLibrary")
         }

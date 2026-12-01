@@ -135,6 +135,17 @@ final class LibraryClientTests: XCTestCase {
         XCTAssertEqual(page.rows.first?.series, "Space")
     }
 
+    /// 真实列表编码器保留数值类型；同时兼容旧缓存中的字符串和空值。
+    func testLibraryPageAcceptsNumericSeriesIndex() async throws {
+        for (value, expected) in [("1.0", "1"), ("2.5", "2.5"), ("\"2.0\"", "2.0"), ("null", nil)] {
+            StubProtocol.handler = { request in
+                .init(url: request.url!, body: "{\"total\":1,\"totalNotFiltered\":1,\"rows\":[{\"id\":336,\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"title\":\"Book\",\"authors\":\"Author\",\"series\":\"\",\"series_index\":\(value)}]}")
+            }
+            let page = try await client().books(query: "")
+            XCTAssertEqual(page.rows.first?.series_index, expected)
+        }
+    }
+
     /// 详情必须使用独立 Basic 认证，且大小来自 Companion 的格式元数据。
     func testDetailUsesCompanionAuthenticationAndActualSizes() async throws {
         let connection = try client()
@@ -192,6 +203,91 @@ final class LibraryClientTests: XCTestCase {
     /// - Parameters:
     ///   - probe: 书库探测返回的正文。
     ///   - type: 探测响应的 Content-Type，默认 JSON。
+    private func authenticatedClient() async throws -> LibraryClient {
+        let connection = try client()
+        installSuccessfulForm(probe: "{\"total\":0,\"totalNotFiltered\":0,\"rows\":[]}")
+        _ = try await connection.signIn(username: "reader", password: "fixture-password")
+        return connection
+    }
+
+    private func atom(_ body: String) -> String {
+        "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'>\(body)</feed>"
+    }
+
+    func testShelfCatalogUsesAuthenticatedOPDSAndProxyPrefix() async throws {
+        let connection = try await authenticatedClient()
+        StubProtocol.handler = { request in
+            XCTAssertEqual(request.url!.path, "/books/opds/magicshelfindex")
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Basic ") == true)
+            return .init(url: request.url!, body: self.atom("<entry><title>✨ Science &amp; Fiction</title><link rel='subsection' href='/books/opds/magicshelf/7'/></entry>"), type: "application/atom+xml")
+        }
+        let shelves = try await connection.shelves(kind: .magicshelf)
+        XCTAssertEqual(shelves.first?.title, "✨ Science & Fiction")
+        XCTAssertEqual(shelves.first?.id, "magicshelf-7")
+    }
+
+    func testShelfCatalogRejectsCrossOriginLinks() async throws {
+        let connection = try await authenticatedClient()
+        StubProtocol.handler = { request in
+            .init(url: request.url!, body: self.atom("<entry><title>Private</title><link rel='subsection' href='https://evil.example/books/opds/shelf/1'/></entry>"), type: "application/atom+xml")
+        }
+        do { _ = try await connection.shelves(kind: .shelf); XCTFail("Expected invalid response") }
+        catch { XCTAssertEqual(error as? LibraryReadError, .invalidResponse) }
+    }
+
+    func testShelfSearchScansPastUnmatchedPages() async throws {
+        let connection = try await authenticatedClient()
+        var offsets: [String] = []
+        StubProtocol.handler = { request in
+            let offset = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.first!.value!
+            offsets.append(offset)
+            let first = offset == "0"
+            let body = "<entry><title>\(first ? "Other" : "Orbit")</title><id>urn:uuid:11111111-1111-4111-8111-111111111111</id><author><name>Ada</name></author><link rel='http://opds-spec.org/acquisition' href='/books/opds/download/42/pdf/'/></entry>" + (first ? "<link rel='next' href='/books/opds/magicshelf/7?offset=20'/>" : "")
+            return .init(url: request.url!, body: self.atom(body), type: "application/atom+xml")
+        }
+        let page = try await connection.shelfBooks(.init(number: 7, title: "Recent", kind: .magicshelf), query: "Orbit")
+        XCTAssertEqual(offsets, ["0", "20"])
+        XCTAssertEqual(page.books.first?.id, 42)
+        XCTAssertEqual(page.books.first?.title, "Orbit")
+        XCTAssertEqual(page.books.first?.authors, "Ada")
+        XCTAssertNil(page.nextOffset)
+    }
+
+    func testShelfRejectsLoopingPaginationAndHTML() async throws {
+        let connection = try await authenticatedClient()
+        for reply in [atom("<link rel='next' href='/books/opds/shelf/1?offset=0'/>"), "<html>Login</html>"] {
+            StubProtocol.handler = { .init(url: $0.url!, body: reply, type: "application/atom+xml") }
+            do { _ = try await connection.shelfBooks(.init(number: 1, title: "Shelf", kind: .shelf)); XCTFail("Expected rejection") }
+            catch { XCTAssertEqual(error as? LibraryReadError, .invalidResponse) }
+        }
+    }
+
+    func testShelfAuthenticationPermissionAndRateLimitErrors() async throws {
+        let connection = try await authenticatedClient()
+        for (status, expected) in [(401, LibraryReadError.sessionExpired), (403, .forbidden), (429, .rateLimited)] {
+            StubProtocol.handler = { .init(url: $0.url!, status: status, body: "", type: "text/html") }
+            do { _ = try await connection.shelves(kind: .shelf); XCTFail("Expected failure") }
+            catch { XCTAssertEqual(error as? LibraryReadError, expected) }
+        }
+    }
+
+    func testShelfBookWithoutCoverOrFormatUsesCompanionIdentity() async throws {
+        let connection = try await authenticatedClient()
+        StubProtocol.handler = { request in
+            if request.url!.path.contains("/ajax/book/") {
+                return .init(url: request.url!, body: "{\"application_id\":8,\"uuid\":\"11111111-1111-4111-8111-111111111111\",\"formats\":[],\"format_metadata\":{}}")
+            }
+            return .init(url: request.url!, body: self.atom("<entry><title>Empty book</title><id>urn:uuid:11111111-1111-4111-8111-111111111111</id></entry>"), type: "application/atom+xml")
+        }
+        let page = try await connection.shelfBooks(.init(number: 1, title: "Shelf", kind: .shelf))
+        XCTAssertEqual(page.books.first?.id, 8)
+    }
+
+    func testShelfXMLRejectsDocumentTypes() {
+        let xml = "<?xml version='1.0'?><!DOCTYPE feed [<!ENTITY text 'expanded'>]><feed xmlns='http://www.w3.org/2005/Atom'/>"
+        XCTAssertThrowsError(try ShelfFeed.decode(Data(xml.utf8)))
+    }
+
     private func installSuccessfulForm(probe: String, type: String = "application/json") {
         StubProtocol.handler = { request in
             if request.httpMethod == "POST" {

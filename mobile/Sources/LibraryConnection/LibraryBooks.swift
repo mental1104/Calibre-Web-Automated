@@ -8,6 +8,30 @@ public struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     public let authors: String
     public let series: String?
     public let series_index: String?
+
+    /// 保留缓存和调用方的字符串表示，同时兼容列表接口返回的 JSON 数字。
+    public init(id: Int, uuid: String, title: String, authors: String, series: String?, series_index: String?) {
+        self.id = id; self.uuid = uuid; self.title = title; self.authors = authors
+        self.series = series; self.series_index = series_index
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, uuid, title, authors, series, series_index }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(Int.self, forKey: .id)
+        uuid = try values.decode(String.self, forKey: .uuid)
+        title = try values.decode(String.self, forKey: .title)
+        authors = try values.decode(String.self, forKey: .authors)
+        series = try values.decodeIfPresent(String.self, forKey: .series)
+        if let text = try? values.decode(String.self, forKey: .series_index) {
+            series_index = text
+        } else if let number = try values.decodeIfPresent(Decimal.self, forKey: .series_index) {
+            series_index = NSDecimalNumber(decimal: number).stringValue
+        } else {
+            series_index = nil
+        }
+    }
 }
 
 /// 一页搜索结果；total 为筛选后数量，totalNotFiltered 为账号可见总数。
