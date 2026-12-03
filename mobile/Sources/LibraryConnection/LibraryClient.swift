@@ -506,15 +506,34 @@ public final class LibraryClient {
         return value
     }
 
-    /// 在 category 范围内搜索 query；offset、limit 控制服务端权限过滤后的分页。
+    /// 在 category 范围内按最近阅读降序搜索 query；offset、limit 控制服务端权限过滤后的分页。
     public func categoryBooks(_ category: LibraryCategory, query: String = "", offset: Int = 0, limit: Int = 30) async throws -> LibraryPage {
         guard offset >= 0,(1...100).contains(limit) else { throw LibraryReadError.invalidResponse }
         var url=URLComponents(url:server.appendingPathComponent("api/mobile/v1/libraries/\(category.rawValue)/books"),resolvingAgainstBaseURL:false)!
-        url.queryItems=[URLQueryItem(name:"search",value:query),URLQueryItem(name:"offset",value:String(offset)),URLQueryItem(name:"limit",value:String(limit))]
+        url.queryItems=[URLQueryItem(name:"search",value:query),URLQueryItem(name:"offset",value:String(offset)),URLQueryItem(name:"limit",value:String(limit)),URLQueryItem(name:"sort",value:"recentread")]
         let page=try JSONDecoder().decode(LibraryPage.self,from:await favoriteRequest(url.url!))
         guard page.total >= 0,page.totalNotFiltered >= page.total,page.rows.count <= limit,
               page.rows.allSatisfy({$0.id > 0 && UUID(uuidString:$0.uuid) != nil}) else {throw LibraryReadError.invalidResponse}
         return page
+    }
+
+    /// 上报 book 的进入或退出访问，复用服务器账号记录；返回服务端确认的 UTC 时间。
+    /// - Parameter book: 当前资料的 ID 与 UUID 快照，用于拒绝已被替换的书籍。
+    /// - Returns: 服务端已持久化的访问时间，与设备时钟无关。
+    /// - Throws: 网络、认证、权限、书籍身份变化或无效响应错误。
+    @discardableResult
+    public func recordBookAccess(_ book: LibraryBook) async throws -> Date {
+        /// 访问接口的固定响应；令牌仅保存在当前认证客户端的内存中。
+        struct Access: Decodable { let book_uuid: String; let accessed_at: Double?; let csrf_token: String? }
+        guard UUID(uuidString:book.uuid) != nil else {throw LibraryReadError.invalidResponse}
+        let url=server.appendingPathComponent("api/mobile/v1/books/\(book.id)/access")
+        let before=try JSONDecoder().decode(Access.self,from:await favoriteRequest(url))
+        guard before.book_uuid.lowercased() == book.uuid.lowercased(),let token=before.csrf_token,!token.isEmpty else {throw LibraryReadError.invalidResponse}
+        annotationCSRF=token
+        let body=try JSONEncoder().encode(["book_uuid":before.book_uuid])
+        let saved=try JSONDecoder().decode(Access.self,from:await favoriteRequest(url,body:body))
+        guard saved.book_uuid.lowercased() == book.uuid.lowercased(),let timestamp=saved.accessed_at,timestamp.isFinite else {throw LibraryReadError.invalidResponse}
+        return Date(timeIntervalSince1970:timestamp)
     }
 
     /// 获取 bookID 的分类；传 category 时先刷新令牌，再提交明确的目标类别。

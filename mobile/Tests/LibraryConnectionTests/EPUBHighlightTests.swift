@@ -1,4 +1,8 @@
 import XCTest
+#if canImport(FoundationNetworking)
+// Linux 验证共用协议时显式导入 HTTPURLResponse，Apple 平台继续使用 Foundation。
+import FoundationNetworking
+#endif
 @testable import LibraryConnection
 
 final class EPUBHighlightTests: XCTestCase {

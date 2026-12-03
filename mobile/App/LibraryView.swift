@@ -116,6 +116,13 @@ struct LibraryView: View {
             columnVisibility = size.isAccessibilitySize ? .detailOnly : .all
         }
         .task(id: model.selectedCategory) { await model.loadShelves() }
+        .task {
+            // 前台停留在书库时定期读取服务器顺序，阅读和后台状态不触发列表重载。
+            while !Task.isCancelled {
+                do {try await Task.sleep(for:.seconds(15))} catch {return}
+                if scenePhase == .active && path.isEmpty && !showOffline && !showConversions && !model.isLoading {await model.load()}
+            }
+        }
         .onChange(of:scenePhase) { _,phase in if phase == .active { Task {await model.loadCategories();await model.load()} } }
         .task(id: model.requestKey) {
             do {
@@ -442,10 +449,14 @@ struct BookDetailPane: View {
                 readingPDF = PDFReadingFile(url: file)
             }
         }
-        .onChange(of:scenePhase) { _, phase in if phase == .active { Task { await loadActivity() } } }
+        .onChange(of:scenePhase) { _, phase in
+            Task { await model.recordAccess(book);if phase == .active {await loadActivity()} }
+        }
+        .onDisappear { Task {await model.recordAccess(book);await model.load()} }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.text("Book details")).navigationBarTitleDisplayMode(.inline)
         .task(id: book.id) {
+            await model.recordAccess(book)
             detail = nil
             errorMessage = nil
             async let state: () = model.loadFavorite(book)

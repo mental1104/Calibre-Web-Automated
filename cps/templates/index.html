@@ -167,6 +167,7 @@
 
    {% if page != 'discover' %}
     <div class="filterheader hidden-xs">
+    <a title="最近阅读，降序" id="recent_read" class="btn btn-primary{% if order == 'recentread' %} active{% endif %}" href="{{url_for('web.books_list', data=page, book_id=id, sort_param='recentread')}}"><span class="glyphicon glyphicon-time"></span> 最近阅读 ↓</a>
     {% if page == 'hot' %}
       <a data-toggle="tooltip" title="{{_('Sort ascending according to download count')}}" id="hot_asc" class="btn btn-primary{% if order == "hotasc" %} active{% endif%}" href="{{url_for('web.books_list', data=page, book_id=id, sort_param='hotasc')}}"><span class="glyphicon glyphicon-sort-by-order"></span></a>
       <a data-toggle="tooltip" title="{{_('Sort descending according to download count')}}" id="hot_desc" class="btn btn-primary{% if order == "hotdesc" %} active{% endif%}" href="{{url_for('web.books_list', data=page, book_id=id, sort_param='hotdesc')}}"><span class="glyphicon glyphicon-sort-by-order-alt"></span></a>

@@ -17,6 +17,13 @@ final class LibraryModel: ObservableObject {
     private var categoriesAvailable = false
     private var categoriesLoaded = false
 
+    /// 将 book 的进入或退出同步到服务器；失败保留可见错误，会话失效沿用统一处理。
+    /// - Parameter book: 当前界面实际打开的书籍快照。
+    func recordAccess(_ book: LibraryBook) async {
+        do { try await client.recordBookAccess(book) }
+        catch { if !handleSession(error) { errorMessage=error.localizedDescription } }
+    }
+
     /// 刷新服务端分类能力；只有旧服务器确实缺少接口时才使用原来的书目接口。
     func loadCategories() async {
         do {

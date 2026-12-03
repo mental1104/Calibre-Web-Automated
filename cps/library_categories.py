@@ -198,7 +198,8 @@ def create_blueprint(on_move: Callable[[int], None] | None = None) -> Blueprint:
                               authenticated and current_user.role_admin())
 
     def listing(category: Category, search: str, offset: int, limit: int) -> CategoryPage:
-        """按 category、search 及原账号权限过滤后，返回 offset/limit 对应的稳定分页。"""
+        """按 category、search 和账号权限过滤，按请求排序（默认最近阅读）返回 offset/limit 分页。"""
+        from .book_access import recent_read_order
         assignments = CategoryStore(database()).assignments(library())
         query = calibre_db.session.query(db.Books).filter(calibre_db.common_filters())
         ids = [book for book, value in assignments.items() if value == category]
@@ -208,7 +209,10 @@ def create_blueprint(on_move: Callable[[int], None] | None = None) -> Blueprint:
             pattern = '%' + search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
             query = query.filter(or_(db.Books.title.ilike(pattern,escape='\\'), db.Books.authors.any(db.Authors.name.ilike(pattern,escape='\\'))))
         count = query.count()
-        rows = query.order_by(db.Books.sort,db.Books.id).offset(offset).limit(limit).all()
+        ordering = request.args.get('sort', 'recentread')
+        order = ([db.Books.sort, db.Books.id] if ordering == 'title' else
+                 [db.Books.timestamp.desc(), db.Books.id.desc()] if ordering == 'new' else recent_read_order())
+        rows = query.order_by(*order).offset(offset).limit(limit).all()
         return CategoryPage(count,total,tuple(CategoryBook(book.id,book.uuid,book.title,
             ', '.join(author.name.replace('|',',') for author in book.authors),
             book.series[0].name if book.series else None,str(book.series_index) if book.series_index is not None else None) for book in rows))

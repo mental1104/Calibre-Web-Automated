@@ -2,7 +2,7 @@
 {% block body %}
 {% set section_icons = {'books':'book','scores':'music','comics':'picture','documents':'file'} %}
 {% set descriptions = {'books':'沉浸阅读，整理你的藏书。','scores':'收藏的曲谱，独立整理与阅读。','comics':'漫画与图像读物，集中收藏。','documents':'参考资料与日常文档，随时查阅。'} %}
-<section id="category-library" class="category-workspace" aria-labelledby="category-heading" data-category="{{ category.value }}" data-category-title="{{ category.title }}" data-url="{{ url_for('library_categories.books', category=category.value) }}" data-config="{{ url_for('library_categories.configuration') }}" data-book-base="{{ url_for('web.show_book', book_id=0) }}" data-cover-base="{{ url_for('web.get_cover', book_id=0) }}">
+<section id="category-library" class="category-workspace" aria-labelledby="category-heading" data-category="{{ category.value }}" data-category-title="{{ category.title }}" data-url="{{ url_for('library_categories.books', category=category.value) }}" data-config="{{ url_for('library_categories.configuration') }}" data-activity="{{ url_for('web.reading_activity') }}" data-book-base="{{ url_for('web.show_book', book_id=0) }}" data-cover-base="{{ url_for('web.get_cover', book_id=0) }}">
   <header class="category-heading">
     <div class="category-identity"><span class="category-heading-icon glyphicon glyphicon-{{ section_icons[category.value] }}" aria-hidden="true"></span><div><h1 id="category-heading">{{ category.title }}</h1><p>{{ descriptions[category.value] }}</p></div></div>
     {% if category_admin %}<button type="button" class="category-settings-toggle" aria-controls="category-settings-panel" aria-expanded="false"><span class="glyphicon glyphicon-cog" aria-hidden="true"></span> 栏目设置</button>{% endif %}
@@ -12,7 +12,7 @@
     <input id="category-query" type="search" autocomplete="off" placeholder="在{{ category.title }}中搜索标题或作者…" aria-describedby="category-status">
     <button id="category-clear" type="button" aria-label="清空搜索" hidden><span aria-hidden="true">×</span></button><button class="category-search-submit">搜索</button>
   </form>
-  <div class="category-results-heading"><p id="category-status" role="status" aria-live="polite"></p><span class="category-search-hint" aria-hidden="true">按 / 搜索</span></div>
+  <div class="category-results-heading"><p id="category-status" role="status" aria-live="polite"></p><label for="category-sort">排序 <select id="category-sort"><option value="recentread">最近阅读 ↓</option><option value="new">最近入库 ↓</option><option value="title">书名 A–Z</option></select></label></div>
   <div id="category-error" class="category-notice" role="alert" hidden><span id="category-error-text"></span><button id="category-retry" type="button">重试</button></div>
   <div id="category-books" class="category-grid" aria-label="{{ category.title }}资料"></div>
   <div id="category-empty" class="category-empty" hidden><span class="glyphicon glyphicon-{{ section_icons[category.value] }}" aria-hidden="true"></span><h2 id="category-empty-title"></h2><p id="category-empty-description"></p><button id="category-empty-clear" type="button" hidden>清空搜索</button>{% if category.value != 'books' %}<a id="category-empty-library" href="{{ url_for('library_categories.page', category='books') }}">到书库整理资料 <span aria-hidden="true">→</span></a>{% endif %}</div>
