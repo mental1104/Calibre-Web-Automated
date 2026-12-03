@@ -44,6 +44,7 @@ See https://github.com/adobe-type-tools/cmap-resources
         PDFViewerApplicationOptions.set('disableRange', false);
         PDFViewerApplicationOptions.set('disableStream', true);
         PDFViewerApplicationOptions.set('disablePreferences', true);
+        {% if current_user.is_authenticated %}PDFViewerApplicationOptions.set('viewOnLoad', 1);{% endif %}
         PDFViewerApplicationOptions.set('cMapUrl', "{{ url_for('static', filename='cmaps/') }}");
         PDFViewerApplicationOptions.set('sidebarViewOnLoad', 0);
         PDFViewerApplicationOptions.set('imageResourcesPath', "{{ url_for('static', filename='css/images/') }}");
@@ -54,6 +55,13 @@ See https://github.com/adobe-type-tools/cmap-resources
 
     <script src="{{ url_for('static', filename='js/libs/viewer.mjs') }}" type="module"></script>
 
+    {% if current_user.is_authenticated %}
+    <script src="{{ url_for('static', filename='js/reading-progress.js') }}"></script>
+    <script type="module" data-reading-reader data-format="PDF"
+            data-root="{{ url_for('reading_progress.position', book_id=pdffile, fmt='PDF') }}"
+            data-owner="{{ current_user.id }}" data-csrf="{{ csrf_token() }}"
+            src="{{ url_for('static', filename='js/reading-reader.js') }}"></script>
+    {% endif %}
     <script type="module" data-annotation-reader
             data-api-root="{{ url_for('pdf_annotations.document_info', book_id=pdffile) }}"
             data-csrf="{{ csrf_token() }}"

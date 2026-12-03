@@ -317,6 +317,60 @@ final class LibraryClientTests: XCTestCase {
         XCTAssertThrowsError(try ShelfFeed.decode(Data(xml.utf8)))
     }
 
+    func testFavoriteWriteUsesCSRFExplicitStateAndProxyPrefix() async throws {
+        let connection = try client()
+        installSuccessfulForm(probe: "{\"total\":0,\"totalNotFiltered\":0,\"rows\":[]}")
+        _ = try await connection.signIn(username: "reader", password: "fixture")
+        var writes: [Bool] = []
+        StubProtocol.handler = { request in
+            XCTAssertEqual(request.url!.path, "/books/api/mobile/v1/books/7/favorite")
+            if request.httpMethod == "PUT" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-CSRFToken"), "fixture-token")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://library.example/books/login")
+                let payload = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Bool]
+                writes.append(payload["favorite"]!)
+            }
+            return .init(url: request.url!, body: "{\"book_id\":7,\"favorite\":true}")
+        }
+        let initial = try await connection.favorite(bookID: 7)
+        let saved = try await connection.setFavorite(bookID: 7, favorite: true)
+        let replayed = try await connection.setFavorite(bookID: 7, favorite: true)
+        XCTAssertTrue(initial && saved && replayed)
+        XCTAssertEqual(writes, [true, true])
+    }
+
+    func testFavoritesPaginationSearchAndBookDecoding() async throws {
+        let connection = try client()
+        StubProtocol.handler = { request in
+            XCTAssertEqual(request.url!.path, "/books/api/mobile/v1/favorites")
+            let args = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            XCTAssertEqual(args.first(where: { $0.name == "search" })?.value, "收藏 & 书")
+            XCTAssertEqual(args.first(where: { $0.name == "offset" })?.value, "30")
+            return .init(url: request.url!, body: "{\"total\":31,\"totalNotFiltered\":32,\"rows\":[{\"id\":7,\"uuid\":\"seven\",\"title\":\"Title\",\"authors\":\"Author\",\"series_index\":1.5}]}")
+        }
+        let page = try await connection.favoriteBooks(query: "收藏 & 书", offset: 30)
+        XCTAssertEqual(page.total, 31)
+        XCTAssertEqual(page.rows.first?.series_index, "1.5")
+    }
+
+    func testFavoriteRejectsWrongBookHTMLExpiredAndDeniedResponses() async throws {
+        let connection = try client()
+        for status in [200, 401, 403, 404, 429] {
+            StubProtocol.handler = { .init(url: $0.url!, status: status, body: "{\"book_id\":999,\"favorite\":true}") }
+            do {
+                _ = try await connection.favorite(bookID: 7)
+                XCTFail("Must reject mismatched identity or error response")
+            } catch {
+                let expected: LibraryReadError = status == 401 ? .sessionExpired : status == 403 ? .forbidden : status == 404 ? .missingBook : status == 429 ? .rateLimited : .invalidResponse
+                XCTAssertEqual(error as? LibraryReadError, expected)
+            }
+        }
+        StubProtocol.handler = { .init(url: $0.url!, body: "<html>Sign in</html>", type: "text/html") }
+        do { _ = try await connection.favoriteBooks(); XCTFail("HTML must be rejected") }
+        catch { XCTAssertEqual(error as? LibraryReadError, .invalidResponse) }
+    }
+
     private func installSuccessfulForm(probe: String, type: String = "application/json") {
         StubProtocol.handler = { request in
             if request.httpMethod == "POST" {
@@ -383,7 +437,7 @@ final class LibraryClientTests: XCTestCase {
 }
 
 /// 测试用 HTTP 响应，URL 可模拟系统完成同 origin 重定向后的最终位置。
-private struct StubReply {
+struct StubReply {
     let url: URL
     var status = 200
     let body: String
@@ -391,7 +445,7 @@ private struct StubReply {
 }
 
 /// 拦截当前测试会话的请求，不接触真实账号或外部网络；测试按 XCTest 默认串行运行。
-private final class StubProtocol: URLProtocol {
+final class StubProtocol: URLProtocol {
     static var handler: ((URLRequest) -> StubReply)?
 
     /// 接管传入请求；request 为测试客户端创建的 HTTPS 请求。

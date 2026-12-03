@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import UIKit
+import CryptoKit
 
 /// 仅 Debug UI 测试启用的 HTTP 响应桩，运行真实登录与书库适配路径，不连接生产库。
 final class LibraryUITestProtocol: URLProtocol {
@@ -21,6 +22,91 @@ final class LibraryUITestProtocol: URLProtocol {
             return
         }
         let path = url.path
+        if path.hasPrefix("/api/annotations/v1/books/"), ProcessInfo.processInfo.arguments.contains("--ui-phone-fixture") {
+            let parts=path.split(separator:"/"), bookID=Int(path.split(separator:"/")[4]) ?? 1
+            let uuid=Self.records.first(where:{$0.id==bookID})!.uuid
+            let epub=parts.contains("epub"),version=Self.digest(format:epub ? "EPUB":"PDF")
+            let geometry:[String:Any]=["width":612,"height":792,"crop_box":[0,0,612,792],"rotation":0,"coordinate_system":"crop-top-left-unrotated-v1"]
+            var result:[String:Any]
+            Self.favoriteLock.lock();defer { Self.favoriteLock.unlock() }
+            if parts.last == "epub" { result=["book_uuid":uuid,"file_version":version] }
+            else if epub {
+                if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
+                    Self.epubHighlights=["revision":(Self.epubHighlights?["revision"] as? Int ?? 0)+1,"file_version":version,"items":body["items"]!]
+                }
+                result=Self.epubHighlights ?? ["revision":0,"file_version":version,"items":[]]
+            } else if parts.last == "pdf" {
+                let count=ProcessInfo.processInfo.arguments.contains("--ui-multipage-pdf") ? 3:1
+                result=["book_uuid":uuid,"file_version":version,"page_count":count,"pages":Array(repeating:geometry,count:count)]
+            } else if parts.last == "pages" {
+                result=["pages":Self.annotationPages.map { ["page":Int($0.key)!,"revision":$0.value["revision"]!] }]
+            } else if parts.last == "web-pages" { result=["pages":[]] }
+            else {
+                let page=Int(parts.last!) ?? 0,key=String(page)
+                if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
+                    Self.annotationPages[key]=["schema_version":1,"revision":(Self.annotationPages[key]?["revision"] as? Int ?? 0)+1,"file_version":version,"page":page,"geometry":geometry,"drawing":body["drawing"]!,"svg":body["svg"]!]
+                }
+                result=Self.annotationPages[key] ?? ["schema_version":1,"revision":0,"file_version":version,"page":page,"geometry":geometry,"drawing":"","svg":""]
+            }
+            deliver(url:url,data:try! JSONSerialization.data(withJSONObject:result),type:"application/json",status:200);return
+        }
+        if path == "/api/mobile/v1/conversions",ProcessInfo.processInfo.arguments.contains("--ui-phone-fixture") {
+            respond(url:url,body:"{\"jobs\":[],\"queue\":{\"queued\":0,\"running\":0}}");return
+        }
+        if path.hasPrefix("/api/mobile/v1/books/"), path.contains("/reading") {
+            let parts=path.split(separator:"/")
+            let bookID=Int(parts[4]) ?? 1
+            let uuid=Self.records.first(where: { $0.id == bookID })?.uuid ?? "missing"
+            let fmt=String(parts.last ?? "PDF")
+            let version=ProcessInfo.processInfo.arguments.contains("--ui-phone-fixture") ? Self.digest(format:fmt):String(repeating:"a",count:64)
+            Self.favoriteLock.lock()
+            defer { Self.favoriteLock.unlock() }
+            if parts.last == "reading" {
+                let snapshots=Self.readingStates.filter { $0.key.hasPrefix("\(bookID)|") }.map(\.value).sorted { ($0["updated_at"] as? Double ?? 0) > ($1["updated_at"] as? Double ?? 0) }
+                let data=try! JSONSerialization.data(withJSONObject:["book_uuid":uuid,"latest":snapshots.first as Any? ?? NSNull(),"formats":snapshots])
+                deliver(url:url,data:data,type:"application/json",status:200);return
+            }
+            let format=String(parts.last!), key="\(bookID)|\(format)"
+            let empty:[String:Any]=["book_uuid":uuid,"format":format,"file_version":version,"revision":0,"locator":NSNull(),"progress":NSNull(),"updated_at":NSNull()]
+            let current=Self.readingStates[key] ?? empty
+            var result=current, status=200
+            if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],let mutation=body["mutation_id"] as? String {
+                if let replay=Self.readingReplays[mutation] { result=replay }
+                else if body["file_version"] as? String != version { result=["error":"file_changed"];status=409 }
+                else if body["base_revision"] as? Int != current["revision"] as? Int { result=["error":"progress_conflict","current":current];status=409 }
+                else {
+                    result=["book_uuid":uuid,"format":format,"file_version":version,"revision":(current["revision"] as! Int)+1,"locator":body["locator"]!,"progress":body["progress"] ?? NSNull(),"updated_at":Date().timeIntervalSince1970]
+                    Self.readingStates[key]=result;Self.readingReplays[mutation]=result
+                }
+            }
+            deliver(url:url,data:try! JSONSerialization.data(withJSONObject:result),type:"application/json",status:status);return
+        }
+        if path.hasSuffix("/favorite"), let bookID = Int(path.split(separator: "/").dropLast().last ?? "") {
+            Self.favoriteLock.lock()
+            if request.httpMethod == "PUT", let body = requestBody(),
+               let value = try? JSONDecoder().decode([String: Bool].self, from: body)["favorite"] {
+                Self.favoriteStates[bookID] = value
+            }
+            let saved = Self.favoriteStates[bookID] ?? false
+            Self.favoriteLock.unlock()
+            respond(url: url, body: "{\"book_id\":\(bookID),\"favorite\":\(saved)}")
+            return
+        }
+        if path == "/api/mobile/v1/favorites" {
+            Self.favoriteLock.lock()
+            let saved = Self.records.filter { Self.favoriteStates[$0.id] == true }
+            Self.favoriteLock.unlock()
+            let args = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let search = args.first(where: { $0.name == "search" })?.value ?? ""
+            let offset = Int(args.first(where: { $0.name == "offset" })?.value ?? "0") ?? 0
+            let filtered = saved.filter { search.isEmpty || ($0.title + " " + $0.author).localizedCaseInsensitiveContains(search) }
+            let rows = filtered.dropFirst(offset).prefix(30).map {
+                ["id": $0.id, "uuid": $0.uuid, "title": $0.title, "authors": $0.author] as [String: Any]
+            }
+            let body = try! JSONSerialization.data(withJSONObject: ["total": filtered.count, "totalNotFiltered": saved.count, "rows": rows])
+            deliver(url: url, data: body, type: "application/json", status: 200)
+            return
+        }
         if path.hasPrefix("/opds/") {
             let body: String
             if path == "/opds/shelfindex" {
@@ -58,7 +144,7 @@ final class LibraryUITestProtocol: URLProtocol {
                 return
             }
             let pdf = path.hasSuffix("/pdf")
-            let prefix = pdf ? Self.pdfDocument() : Data([0x50, 0x4b, 0x03, 0x04])
+            let prefix = pdf ? Self.pdfDocument() : Self.fixtureEPUB
             let data = prefix + Data(repeating: 0x20, count: (pdf ? 4096 : 2048) - prefix.count)
             deliver(url: url, data: data, type: pdf ? "application/pdf" : "application/epub+zip", status: 200,
                     headers: ["Content-Disposition": "attachment; filename=book.\(pdf ? "pdf" : "epub")", "Content-Length": String(data.count)])
@@ -150,6 +236,37 @@ final class LibraryUITestProtocol: URLProtocol {
             (record.author as NSString).draw(in: CGRect(x: 22, y: 320, width: 196, height: 30), withAttributes: author)
         }
     }
+
+    /// On iPad URLSession may deliver upload data as a stream to URLProtocol.
+    private func requestBody() -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var body = Data()
+        var buffer = [UInt8](repeating: 0, count: 512)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count < 0 { return nil }
+            if count == 0 { break }
+            body.append(buffer, count: count)
+            if body.count > 4096 { return nil }
+        }
+        return body
+    }
+
+    private static let fixtureEPUB=Data(base64Encoded:"UEsDBBQAAAAAAOJegl1vYassFAAAABQAAAAIAAAAbWltZXR5cGVhcHBsaWNhdGlvbi9lcHViK3ppcFBLAwQUAAAACADiXoJdVE+LAZgAAADaAAAAFgAAAE1FVEEtSU5GL2NvbnRhaW5lci54bWxVjk0OwiAQha9C2JoW3RKgiYlrTTwBpVMlhRkC1OjtJS6q7l7yfr6nhmcM7AG5eELND/2eD0Y5wmo9Qv53WMti0XzNKMkWXyTaCEVWJykBTuTWCFjlJya3EW5UJqqzD1C+ks1rCF2y9a75+XS8XMVItPSUZs4iTN529ZVAc5tS8M7W9kIQjKm0jlvsDXYNw4VR4mdcbFDzBlBLAwQUAAAACADiXoJdBx0e8EABAACKAgAADgAAAE9FQlBTL2Jvb2sub3BmldLNboQgEADgVyFcG0Vt0iZG2fQJeumpNyrj7qSCFMbVffsi7k83vbSJCcrMfM4Qmt1iBnYEH3C0LS/zgu9k41T3qfbAYsyGlh+IXC3EPM85atfno9+Lqiiexeh6ziaLXxNkqMES9gi+5aj5zXyMpmwMkNKK1GbWuruybvJDInUnYAATmSDKvBSxSnf1zWWoEy3dYbSQ9bjQ5KERd0mphpAGkK/+A4m90KBCStp21/ig7H6KA0qwKXL9Tm0y50cHnk4t1x2BN6E2o171+O+qqJ6yssqK6q0o6vS8N2Itk9uyDhkdZbGHQLJBApM6t+rI2cFDn17z5UBm4MyARpXRyUHLlXMDdorisYkUfljWlHM7CGFDxA+0Ky9mPJK/m3dEdSFoHv9FiNuUwaGFDY1UdBMYuxO/N6tUe64Q57smvwFQSwMEFAAAAAgA4l6CXcniHg6tAAAACgEAAA8AAABPRUJQUy9uYXYueGh0bWxVzsEOgjAMBuBXWfYAFPVgIGOJ8a4370OKkMx1gerg7d1cjHpp0vTr36qB71Ysd+vmRg7MvgYIIRRhV9B0g01VVbAkIzOq0T/aPzl2vn/bbVnugfwstRrQdFrxyBb1kRyj41lB7hXkaUvdqpUzT5Eia149NpLpGtfJamVHrYwYJuwbSQ6L/IQ+T+3I4sDWxEATw5L7tRzoYw/ihEFcaDU3/GJI6RDvxpp/gMT1C1BLAwQUAAAACADiXoJd+5n8xvsAAACWLwAADwAAAE9FQlBTL29uZS54aHRtbO3aQW7DIBCF4auMcgCjqKtU1FJP0E2lrkkZxUjEuDCOk9uXyKuuu/0lFjA8hu8A4ye7Zrlf89zeDpPZ8urctm3D9jKUenHH0+nk7s/MYfSThjh6S5Z1/KjnZPJuOTTv9pJ3e+Bc4qOHj38z/eyX8UtF70suVcUmlWahNglzlKq21lms7PVw1V4KMc0XWUpLlsosfelN60Oi3tK3DvLZoz9rUpOa+oXk/qLJ2nqbLdS+DRJT/2M22UrNcfBuQYECBQoUKFCgQIECBQoUKFCgQIECBQoUKFCgQIECBQoUKFCgQIECBQoUKFCgQIECBQoUKP6jcPvYvHvO2o+/UEsDBBQAAAAIAOJegl0JkDB9/AAAAJgvAAAPAAAAT0VCUFMvdHdvLnhodG1s7doxbsQgEIXhq4z2AEarVBsRS7lAqiipSRjZSLZxAC/27cPKXdq0v0SBHg/4DjB2LPMk+zwt+eUylrI+G1Nr7epTF9NgrrfbzeyPzqW3ozrf2xLKpP2rvGmVj3i4Qa05M2vOxlf0R2tf/5RaYNf+U0X3dYpJpYwqubiUxS1ekpYtLVLimbtZW+R8WAZZYw4lxEXa0rumQ7zew7d28t6qP1vQIim0A5najSxbbs9Ul9rWiQ/tj6VIjWnynTUrChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBA8R+FOefmzWPavv8FUEsBAhQDFAAAAAAA4l6CXW9hqywUAAAAFAAAAAgAAAAAAAAAAAAAAIABAAAAAG1pbWV0eXBlUEsBAhQDFAAAAAgA4l6CXVRPiwGYAAAA2gAAABYAAAAAAAAAAAAAAIABOgAAAE1FVEEtSU5GL2NvbnRhaW5lci54bWxQSwECFAMUAAAACADiXoJdBx0e8EABAACKAgAADgAAAAAAAAAAAAAAgAEGAQAAT0VCUFMvYm9vay5vcGZQSwECFAMUAAAACADiXoJdyeIeDq0AAAAKAQAADwAAAAAAAAAAAAAAgAFyAgAAT0VCUFMvbmF2LnhodG1sUEsBAhQDFAAAAAgA4l6CXfuZ/Mb7AAAAli8AAA8AAAAAAAAAAAAAAIABTAMAAE9FQlBTL29uZS54aHRtbFBLAQIUAxQAAAAIAOJegl0JkDB9/AAAAJgvAAAPAAAAAAAAAAAAAACAAXQEAABPRUJQUy90d28ueGh0bWxQSwUGAAAAAAYABgBtAQAAnQUAAAAAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=")!
+    private static func digest(format:String) -> String {
+        var data=format == "EPUB" ? fixtureEPUB:pdfDocument()
+        if format != "EPUB",data.count<4096 { data.append(Data(repeating:0x20,count:4096-data.count)) }
+        return SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+    }
+    private static var annotationPages: [String:[String:Any]] = [:]
+    private static var epubHighlights: [String:Any]?
+    private static let favoriteLock = NSLock()
+    private static var favoriteStates: [Int: Bool] = [:]
+    private static var readingStates: [String: [String:Any]] = [:]
+    private static var readingReplays: [String: [String:Any]] = [:]
 
     /// 三本虚构书籍，用于分页、作者搜索与详情选择。
     private static let records: [(id: Int, uuid: String, title: String, author: String)] = [

@@ -483,6 +483,18 @@
                      src="{{ url_for('web.get_cover', book_id=entry.id, resolution='og', c=entry|last_modified) }}"/>
             </div>
                     <div class="book-detail-meta">
+                        {% if current_user.is_authenticated and current_user.role_viewer() %}
+                        {% set readable = namespace(format=none) %}
+                        {% for data in entry.data %}{% if data.format in ['PDF', 'EPUB'] and (readable.format is none or data.format == 'PDF') %}{% set readable.format = data.format %}{% endif %}{% endfor %}
+                        {% if readable.format %}
+                        <div data-continue-reading data-root="{{ url_for('reading_progress.summary', book_id=entry.id) }}" data-book-id="{{ entry.id }}" data-read-base="{{ url_for('web.read_book', book_id=0, book_format='pdf') }}" style="margin: 0 0 20px; padding: 22px; border-radius: 16px; background: rgba(219, 146, 45, 0.12);">
+                            <a href="{{ url_for('web.read_book', book_id=entry.id, book_format=readable.format|lower) }}" class="btn btn-primary btn-lg" style="display: inline-flex; align-items: center; gap: 14px; min-height: 64px; padding: 16px 28px; border-radius: 12px;">
+                                <span class="glyphicon glyphicon-book"></span><strong data-reading-label>开始阅读 {{ readable.format }}</strong><span class="glyphicon glyphicon-arrow-right"></span>
+                            </a>
+                            <p data-reading-info style="margin: 12px 0 0;">阅读位置在同账号设备间同步</p>
+                            <progress max="1" value="0" hidden style="width: 100%; margin-top: 12px;"></progress>
+                        </div>
+                        {% endif %}{% endif %}
                         <div class="book-detail-actions">
                             <div class="book-action-bar" role="toolbar">
                                 <div class="action-group" role="group" aria-label="Primary actions">
@@ -839,6 +851,8 @@
 
                         {% if not current_user.is_anonymous %}
                             <div class="meta-actions" style="display:none;">
+                                <button type="button" class="btn btn-default" data-favorite-url="{{ url_for('favorites.state', book_id=entry.id) }}" aria-pressed="false" disabled>加载收藏状态…</button>
+                                <span data-favorite-error role="alert"></span>
                                 <form id="have_read_form" action="{{ url_for('web.toggle_read', book_id=entry.id) }}" method="POST">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input id="have_read_cb" data-checked="{{ _('Mark As Unread') }}"
@@ -963,6 +977,8 @@
     </li>
 </script>
 <script src="{{ url_for('static', filename='js/details.js') }}"></script>
+<script src="{{ url_for('static', filename='js/favorites.js') }}"></script>
+<script src="{{ url_for('static', filename='js/reading-detail.js') }}"></script>
 <script src="{{ url_for('static', filename='js/email_selection.js') }}"></script>
 <script src="{{ url_for('static', filename='js/fullscreen.js') }}"></script>
 {% if current_user.role_edit() %}

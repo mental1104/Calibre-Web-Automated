@@ -15,6 +15,9 @@ enum EPUBReadingMode:String,CaseIterable { case vertical,horizontal }
 
 @MainActor
 final class EPUBReadingModel: ObservableObject {
+    @Published var progressSync: ReadingProgressSync?
+    private var resumedPosition: String?
+    private var recordedOpen=false
     @Published var errorMessage: String?
     @Published var ready=false
     @Published var pagingReady=false
@@ -59,6 +62,10 @@ final class EPUBReadingModel: ObservableObject {
             local=try JSONDecoder().decode(EPUBLocalHighlights.self,from:Data(contentsOf:stateFile))
             guard local.items.allSatisfy(\.isValid) else { throw EPUBHighlightError.invalidResponse }
         }
+        let sync=ReadingProgressSync(context:context,format:"EPUB",version:version)
+        let fallback=position.map { ReadingLocator(cfi:$0) }
+        resumedPosition=await sync.start(fallback:fallback)?.cfi
+        progressSync=sync
         opened=true
     }
     private func persist() throws { try JSONEncoder().encode(local).write(to:stateFile,options:.atomic) }
@@ -97,16 +104,20 @@ final class EPUBReadingModel: ObservableObject {
             return try value()
         } catch { errorMessage=error.localizedDescription;return (try? value(pending:true)) ?? [:] }
     }
-    var position: String? { directory.flatMap { try? String(contentsOf:$0.appendingPathComponent("position.txt"),encoding:.utf8) } }
-    func savePosition(_ value: String) {
+    var position: String? { resumedPosition ?? directory.flatMap { try? String(contentsOf:$0.appendingPathComponent("position.txt"),encoding:.utf8) } }
+    func savePosition(_ value: String, progress: Double? = nil) {
         guard value.hasPrefix("epubcfi("),value.utf8.count<8192,let directory else{return}
         try? Data(value.utf8).write(to:directory.appendingPathComponent("position.txt"),options:.atomic)
+        resumedPosition=value
+        progressSync?.record(.init(cfi:value),progress:progress,opened:!recordedOpen)
+        recordedOpen=true
     }
 }
 
 struct LibraryEPUBReader: View {
     @StateObject private var model: EPUBReadingModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     init(file: URL, context: PDFAnnotationContext, model: EPUBReadingModel? = nil) { _model=StateObject(wrappedValue:model ?? EPUBReadingModel(file:file,context:context)) }
     var body: some View {
         NavigationStack {
@@ -125,11 +136,14 @@ struct LibraryEPUBReader: View {
                         Text(model.chapterTitle).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
                         Text(L10n.format("Page %lld of %lld",Int64(model.chapterPage),Int64(model.chapterPages))).monospacedDigit()
                         Button(L10n.text("Next page"),systemImage:"chevron.right"){model.turnPage?(true)}.labelStyle(.iconOnly).disabled(!model.pagingReady || !model.canGoNext || model.selecting)
-                    }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,24).frame(height:36)
+                    }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,UIDevice.current.userInterfaceIdiom == .phone ? 12:24).frame(minHeight:44)
                         .opacity(model.controlsVisible ? 1:0).allowsHitTesting(model.controlsVisible).accessibilityHidden(!model.controlsVisible)
                         .background(Color(red:247/255,green:242/255,blue:232/255))
                 }
             }
+            .safeAreaInset(edge:.top) { if let sync=model.progressSync { ReadingSyncBanner(sync:sync) } }
+            .onDisappear { model.progressSync?.finish() }
+            .onChange(of:scenePhase) { _, phase in if phase != .active { model.progressSync?.finish() } else { Task { await model.progressSync?.flush() } } }
             .navigationTitle(model.context.book.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
@@ -143,13 +157,13 @@ struct LibraryEPUBReader: View {
                 }
                 ToolbarItemGroup(placement:.topBarTrailing) {
                     if model.mode == .horizontal {
-                        Button(L10n.text("Highlights"),systemImage:"highlighter"){model.showHighlights?()}.disabled(!model.ready || model.turning)
+                        Button(L10n.text("Highlights"),systemImage:"highlighter"){model.showHighlights?()}.labelStyle(.iconOnly).disabled(!model.ready || model.turning)
                         Menu {
                             Button(L10n.text("Smaller text")){model.paperFontSize=max(85,model.paperFontSize-10)}.disabled(model.paperFontSize<=85)
                             Button(L10n.text("Larger text")){model.paperFontSize=min(175,model.paperFontSize+10)}.disabled(model.paperFontSize>=175)
-                        }label:{Label(L10n.text("Text size"),systemImage:"textformat.size")}.disabled(!model.pagingReady || model.selecting)
+                        }label:{Label(L10n.text("Text size"),systemImage:"textformat.size")}.labelStyle(.iconOnly).disabled(!model.pagingReady || model.selecting)
                     }
-                    Button(L10n.text("Done")){dismiss()}
+                    Button(L10n.text("Done")){model.progressSync?.finish();dismiss()}
                 }
             }
             .toolbar(model.mode == .vertical || model.controlsVisible ? .visible:.hidden,for:.navigationBar)
@@ -209,6 +223,10 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
                     let asset=webView.url
                     try await model.prepare()
                     guard webView.url==asset else{return}
+                    model.progressSync?.restore={ [weak webView] location in
+                        guard let cfi=location.cfi, let data=try? JSONEncoder().encode(cfi) else { return }
+                        webView?.evaluateJavaScript("window.epubRendition.display(\(String(decoding:data,as:UTF8.self)))",completionHandler:nil)
+                    }
                     let size=try model.file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
                     guard size>0,size<50_000_000 else{throw EPUBHighlightError.invalidResponse}
                     let config:[String:Any]=["book":try Data(contentsOf:model.file).base64EncodedString(),"zh":L10n.bundle.preferredLocalizations.first?.hasPrefix("zh") == true,"position":model.position as Any? ?? NSNull(),"fontSize":model.paperFontSize]
@@ -222,6 +240,9 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
             if action=="ready"{model.ready=true;host?.ready();return}
             if action=="error"{model.errorMessage=L10n.text("Could not open this EPUB or its highlights.");return}
             if action=="position",let position=body["value"] as? String{model.savePosition(position);host?.relocated(position);return}
+            if action=="readingProgress",let value=body["value"] as? [String:Any],let cfi=value["cfi"] as? String {
+                model.savePosition(cfi,progress:value["progress"] as? Double);return
+            }
             if action=="selection",let selected=body["value"] as? Bool{model.selecting=selected;host?.interactionChanged();return}
             if action=="chrome",model.mode == .horizontal,!model.selecting,!model.turning{model.controlsVisible.toggle();return}
             if action=="painted"{host?.painted();return}

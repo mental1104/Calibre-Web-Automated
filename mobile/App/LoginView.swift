@@ -10,16 +10,20 @@ struct LoginView: View {
     @StateObject private var offline = OfflineLibraryModel()
     @State private var showOffline = false
     @State private var loginTask: Task<Void, Never>?
+    private let previewForTesting: Bool
+    init(previewForTesting: Bool = false) { self.previewForTesting=previewForTesting }
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     /// 返回统一深色主题，沿用 Web caliBlur 外观，同时保留原生输入和导航行为。
     var body: some View {
         Group {
-            if model.isDeviceCheck { ProgressView(L10n.text("Checking app...")) }
+            if previewForTesting { loginForm }
+            else if model.isDeviceCheck { ProgressView(L10n.text("Checking app...")) }
             else if let account = model.account, let client = model.client {
                 LibraryView(client: client, account: account, offline: offline, onDisconnect: model.disconnect, onExpired: model.sessionExpired)
             } else { loginForm }
         }
-        .task { await model.start() }
+        .task { if !previewForTesting { await model.start() } }
         .alert(L10n.text("Login information"), isPresented: Binding(get: { model.credentialWarning != nil }, set: { if !$0 { model.credentialWarning = nil } })) {
             Button(L10n.text("OK")) { model.credentialWarning = nil }
         } message: { Text(model.credentialWarning ?? "") }
@@ -44,9 +48,10 @@ struct LoginView: View {
                         connectionForm
                     }.frame(maxWidth: 440)
                 }
-                .padding(32)
+                .padding(isPhone ? 20:32)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
+            .accessibilityIdentifier("loginForm")
             .scrollDismissesKeyboard(.interactively)
             .background {
                 LibraryStyle.background.ignoresSafeArea()
@@ -105,7 +110,7 @@ struct LoginView: View {
             Button(L10n.text("Offline library"), systemImage: "books.vertical") { showOffline = true }
                 .frame(maxWidth: .infinity).accessibilityIdentifier("openOfflineLibrary")
         }
-        .padding(28).libraryPanel()
+        .padding(isPhone ? 20:28).libraryPanel()
     }
 
     /// 输入保留自动填充和提交语义；请求期间锁定字段，避免旧响应对应新输入。

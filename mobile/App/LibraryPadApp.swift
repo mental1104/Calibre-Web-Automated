@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// iPad 应用入口；会话由根界面持有，当前不提供 iPhone 入口。
+/// iPhone 与 iPad 通用入口，功能、会话和同步模型共享。
 @main
 struct LibraryPadApp: App {
     /// 返回应用主窗口，并接入原生登录界面。

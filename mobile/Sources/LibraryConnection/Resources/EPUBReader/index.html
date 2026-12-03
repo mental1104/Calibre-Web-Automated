@@ -7,12 +7,19 @@ window.startReader=async config=>{
   const binary=atob(config.book),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
   const book=ePub(bytes.buffer,{replacements:'blobUrl'});window.epubBook=book;
   const rendition=book.renderTo('viewer',{width:'100%',height:'100%',flow:'scrolled-doc',manager:'continuous',spread:'none',allowScriptedContent:false,allowPopups:false});window.epubRendition=rendition;
+  let locationsReady=false;
+  function readingProgress(){
+    const cfi=rendition.currentLocation()?.start?.cfi;
+    if(cfi)window.webkit.messageHandlers.epub.postMessage({id:0,action:'readingProgress',value:{cfi,progress:locationsReady?book.locations.percentageFromCfi(cfi):null}});
+  }
+
   let size=100;const change=delta=>{size=Math.min(200,Math.max(70,size+delta));rendition.themes.fontSize(size+'%');};
   document.getElementById('smaller').onclick=()=>change(-10);document.getElementById('larger').onclick=()=>change(10);
   document.getElementById('smaller').setAttribute('aria-label',config.zh?'缩小字号':'Smaller text');document.getElementById('larger').setAttribute('aria-label',config.zh?'增大字号':'Larger text');
   const highlights=LibraryEPUBHighlights.attach({rendition,zh:config.zh,load:()=>nativeCall('load'),refresh:()=>nativeCall('sync'),save:items=>nativeCall('save',{items})});window.epubHighlights=highlights;
   await book.ready;await rendition.display(config.position||undefined);await highlights.ready;
-  rendition.on('relocated',location=>{if(location.start?.cfi)window.webkit.messageHandlers.epub.postMessage({id:0,action:'position',value:location.start.cfi});});
+  rendition.on('relocated',location=>{if(location.start?.cfi){window.webkit.messageHandlers.epub.postMessage({id:0,action:'position',value:location.start.cfi});readingProgress();}});
+  readingProgress();book.locations.generate(1600).then(()=>{locationsReady=true;readingProgress();}).catch(()=>{});
   window.webkit.messageHandlers.epub.postMessage({id:0,action:'ready'});
  } catch(error){window.webkit.messageHandlers.epub.postMessage({id:0,action:'error',value:String(error)});}
 };

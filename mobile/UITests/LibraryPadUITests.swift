@@ -410,3 +410,108 @@ final class LibraryPadUITests: XCTestCase {
         return app
     }
 }
+
+/// Real iPhone-sized UI flows use independent synthetic books and an isolated test account.
+final class PhoneUITests: XCTestCase {
+    override func setUpWithError() throws { continueAfterFailure=false;XCUIDevice.shared.orientation = .portrait }
+    private func capture(_ name:String) {
+        let attachment=XCTAttachment(screenshot:XCUIScreen.main.screenshot());attachment.name=name;attachment.lifetime = .keepAlways;add(attachment)
+    }
+    private func reveal(_ element:XCUIElement, scroll:XCUIElement, up:Bool=true) {
+        for _ in 0..<10 { if element.exists && element.isHittable { break };if up { scroll.swipeUp() } else { scroll.swipeDown() } }
+        XCTAssertTrue(element.waitForExistence(timeout:10));XCTAssertTrue(element.isHittable)
+    }
+    private func login(large:Bool=false) -> XCUIApplication {
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-library-fixture","--ui-phone-fixture","--ui-multipage-pdf","-AppleLanguages","(en)","-AppleLocale","en_US"]
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityXXXL"] }
+        app.launch()
+        let server=app.textFields["serverAddress"]
+        XCTAssertTrue(server.waitForExistence(timeout:20))
+        reveal(server,scroll:app.scrollViews["loginForm"])
+        server.tap();server.typeText("https://library.example\n")
+        app.textFields["username"].typeText("phone-"+String(UUID().uuidString.prefix(8))+"\n")
+        app.secureTextFields["password"].typeText("fixture-password\n")
+        XCTAssertTrue(app.scrollViews["bookList"].waitForExistence(timeout:25))
+        return app
+    }
+    private func openBook(_ app:XCUIApplication) {
+        let book=app.descendants(matching:.any)["book-1"].firstMatch
+        reveal(book,scroll:app.scrollViews["bookList"])
+        book.tap();XCTAssertTrue(app.staticTexts["detailTitle"].waitForExistence(timeout:15))
+    }
+    private func openBrowse(_ app:XCUIApplication) { app.buttons["openLibraryNavigation"].tap();XCTAssertTrue(app.navigationBars["Browse"].waitForExistence(timeout:10)) }
+    func testPhoneShelvesFavoritesAndOfflineEntry() {
+        let app=login();XCTAssertLessThan(app.windows.firstMatch.frame.width,600);capture("iPhone-book-grid")
+        openBrowse(app);capture("iPhone-browse-sheet")
+        app.buttons["shelf-magicshelf-2"].tap()
+        XCTAssertTrue(app.staticTexts["1 book"].waitForExistence(timeout:10))
+        openBook(app)
+        XCTAssertTrue(app.buttons["continueReading"].isHittable)
+        let favorite=app.buttons["toggleFavorite"];XCTAssertTrue(favorite.waitForExistence(timeout:10));favorite.tap()
+        XCTAssertTrue(app.buttons["Remove favorite"].waitForExistence(timeout:10))
+        capture("iPhone-book-detail-continue")
+        openBrowse(app);app.buttons["openFavorites"].tap()
+        XCTAssertTrue(app.descendants(matching:.any)["book-1"].firstMatch.waitForExistence(timeout:10))
+        openBrowse(app);app.buttons["openOfflineLibrary"].tap()
+        XCTAssertTrue(app.navigationBars["Offline library"].waitForExistence(timeout:10));capture("iPhone-offline-library")
+    }
+    func testPhonePDFResumeRotationAndFingerDrawing() {
+        let app=login();openBook(app);app.buttons["continueReading"].tap()
+        let page=app.buttons["pdfCurrentPage"];XCTAssertTrue(page.waitForExistence(timeout:25))
+        app.buttons["pdfReadingSettings"].tap();app.buttons["Go to page"].tap()
+        let entry=app.textFields["pdfPageEntry"];XCTAssertTrue(entry.waitForExistence(timeout:10));entry.tap();entry.typeText("2")
+        app.buttons["Go"].tap()
+        let page2=NSPredicate(format:"value == %@","2 of 3")
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:page2,object:page)],timeout:10),.completed)
+        capture("iPhone-PDF-portrait")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in app.windows.firstMatch.frame.width>app.windows.firstMatch.frame.height },object:nil)],timeout:10),.completed)
+        XCTAssertTrue(page.isHittable)
+        app.buttons["toggleHandwriting"].tap()
+        XCTAssertTrue(app.buttons["Clear page"].waitForExistence(timeout:10));XCTAssertTrue(app.buttons["Clear page"].isHittable)
+        let canvas=app.descendants(matching:.any)["handwritingCanvas-1"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout:10))
+        let visible=canvas.frame.intersection(app.descendants(matching:.any)["offlinePDFReader"].firstMatch.frame)
+        XCTAssertGreaterThan(visible.width,40);XCTAssertGreaterThan(visible.height,40)
+        let origin=app.windows.firstMatch.coordinate(withNormalizedOffset:.zero)
+        let start=origin.withOffset(CGVector(dx:visible.minX+visible.width*0.25,dy:visible.minY+visible.height*0.35))
+        let end=origin.withOffset(CGVector(dx:visible.minX+visible.width*0.65,dy:visible.minY+visible.height*0.55))
+        start.press(forDuration:0.05,thenDragTo:end)
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"value != %@ AND value != nil","0 strokes"),object:canvas)],timeout:10),.completed)
+        capture("iPhone-PDF-finger-annotation-landscape")
+        app.buttons["closePDFReader"].tap()
+        XCTAssertTrue(app.scrollViews["bookDetail"].waitForExistence(timeout:10))
+        XCUIDevice.shared.orientation = .portrait
+        reveal(app.buttons["continueReading"],scroll:app.scrollViews["bookDetail"],up:false)
+        app.buttons["continueReading"].tap();XCTAssertTrue(page.waitForExistence(timeout:15))
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:page2,object:page)],timeout:10),.completed)
+        capture("iPhone-PDF-resumed")
+    }
+    func testPhoneEPUBVerticalAndNativePageCurl() {
+        let app=login();openBook(app)
+        let read=app.buttons["read-EPUB"];reveal(read,scroll:app.scrollViews["bookDetail"]);read.tap()
+        XCTAssertTrue(app.webViews["epubReader"].waitForExistence(timeout:25))
+        XCTAssertTrue(app.webViews.staticTexts["Orbit Atlas"].firstMatch.waitForExistence(timeout:25));capture("iPhone-EPUB-vertical")
+        app.buttons["epubReadingMode"].tap();app.buttons["Horizontal page turn"].tap()
+        let next=app.buttons["Next page"]
+        XCTAssertTrue(next.waitForExistence(timeout:20))
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"enabled == true"),object:next)],timeout:25),.completed)
+        let counter=app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH 'Page ' AND label CONTAINS ' of '")).firstMatch
+        let before=counter.label;next.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in counter.exists && counter.label != before },object:nil)],timeout:20),.completed)
+        capture("iPhone-EPUB-page-curl")
+        app.navigationBars.buttons["Done"].tap()
+        XCTAssertTrue(app.scrollViews["bookDetail"].waitForExistence(timeout:15))
+        XCTAssertTrue(app.buttons["shareDownload-EPUB"].exists)
+        XCTAssertTrue(app.buttons["continueReading"].label.contains("EPUB"))
+    }
+    func testPhoneAccessibilityTextKeepsReadingActionInsideScreen() {
+        let app=login(large:true);openBook(app)
+        let button=app.buttons["continueReading"],scroll=app.scrollViews["bookDetail"]
+        reveal(button,scroll:scroll)
+        let frame=app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(button.frame.minX,frame.minX);XCTAssertLessThanOrEqual(button.frame.maxX,frame.maxX)
+        capture("iPhone-accessibility-continue-reading")
+    }
+}

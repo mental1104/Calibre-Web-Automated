@@ -15,15 +15,15 @@
 "Account" = "賬號";
 "All books" = "全部圖書";
 "Annotate" = "批註";
-"Another copy has newer handwriting. Your changes are kept on this iPad." = "其他副本中有更新的批註，你的修改已保留在此 iPad。";
+"Another copy has newer handwriting. Your changes are kept on this iPad." = "其他副本中有更新的批註，你的修改已保留在此 裝置。";
 "Another device changed this highlight. Your local copy is kept." = "其他設備修改了這條高亮，本機副本已保留。";
 "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept." = "Apple Pencil 批註需要 PDF。請先在雲端轉換，原 EPUB 文件會保留。";
 "Apple Pencil · switch to Read to browse" = "使用 Apple Pencil 書寫，切換到“閱讀”以瀏覽";
 "Available formats" = "可用格式";
 "Available offline" = "已可離線閱讀";
-"Available offline on this iPad." = "此 iPad 上的圖書可供離線閱讀。";
+"Available offline on this iPad." = "此 裝置 上的圖書可供離線閱讀。";
 "Available offline · %@" = "已可離線閱讀 · %@";
-"Available on this iPad. Could not save an iCloud copy; open Offline library to retry." = "已保存在此 iPad，但無法保存 iCloud 副本。請打開離線書庫重試。";
+"Available on this iPad. Could not save an iCloud copy; open Offline library to retry." = "已保存在此 裝置，但無法保存 iCloud 副本。請打開離線書庫重試。";
 "BROWSE" = "瀏覽";
 "Back to page %lld" = "返回第 %lld 頁";
 "Book details" = "圖書詳情";
@@ -35,7 +35,7 @@
 "Browse pages" = "瀏覽頁面";
 "Cancel" = "取消";
 "Checking app..." = "正在檢查應用…";
-"Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad." = "請選擇可訪問的 iCloud 雲盤文件夾。現有離線圖書仍保留在此 iPad。";
+"Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad." = "請選擇可訪問的 iCloud 雲盤文件夾。現有離線圖書仍保留在此 裝置。";
 "Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad." = "選擇 iCloud 雲盤文件夾以共享副本，本機圖書仍可離線閱讀。";
 "Choose iCloud Drive folder" = "選擇 iCloud 雲盤文件夾";
 "Choose which handwriting to publish. Recovery copies are kept." = "請選擇要同步的批註版本，恢復副本會予以保留。";
@@ -61,7 +61,7 @@
 "Could not open this EPUB or its highlights." = "無法打開這本 EPUB 或其高亮記錄。";
 "Could not prepare offline access. Check iCloud and try again." = "無法下載離線圖書，請檢查 iCloud 後重試。";
 "Could not prepare page turns. Tap Retry." = "暫時無法準備翻頁，請點按重試。";
-"Could not remove offline access on this iPad." = "無法從此 iPad 移除離線圖書。";
+"Could not remove offline access on this iPad." = "無法從此 裝置 移除離線圖書。";
 "Could not remove the local file. Please try again." = "無法移除本機文件，請重試。";
 "Could not save handwriting. Keep this page open and retry." = "無法保存批註，請保持此頁打開並重試。";
 "Description" = "簡介";
@@ -110,7 +110,7 @@
 "No matching text" = "未找到匹配的正文";
 "OK" = "好";
 "Offline library" = "離線書庫";
-"On this iPad" = "在此 iPad 上";
+"On this iPad" = "在此 裝置 上";
 "Open book" = "打開圖書";
 "Opening EPUB..." = "正在打開 EPUB…";
 "Opening PDF…" = "正在打開 PDF…";
@@ -124,11 +124,11 @@
 "Password" = "密碼";
 "Pen color" = "筆跡顏色";
 "Pen width" = "筆跡粗細";
-"Pencil handwriting" = "Pencil 手寫批註";
+"Pencil handwriting" = "手寫批註";
 "Preparing offline access · %@" = "正在下載離線圖書 · %@";
 "Preparing offline access..." = "正在下載離線圖書…";
 "Previous page" = "上一頁";
-"Publish this iPad's copy" = "同步此 iPad 的版本";
+"Publish this iPad's copy" = "同步此 裝置 的版本";
 "Queued" = "等待中";
 "Read" = "閱讀";
 "Read EPUB and highlight" = "閱讀 EPUB 與文字高亮";
@@ -143,7 +143,7 @@
 "Remove" = "移除";
 "Remove bookmark" = "移除書籤";
 "Remove bookmark from this page" = "移除此頁書籤";
-"Remove from this iPad" = "從此 iPad 移除";
+"Remove from this iPad" = "從此 裝置 移除";
 "Rename" = "重命名";
 "Rename bookmark" = "重命名書籤";
 "Resolve handwriting conflict" = "處理批註衝突";
@@ -154,7 +154,7 @@
 "Save" = "保存";
 "Saved login information could not be removed." = "無法移除已保存的登錄信息。";
 "Saved login information could not be removed. Please try disconnecting again." = "無法移除已保存的登錄信息，請再次嘗試斷開連接。";
-"Saved on this iPad. Tap Sync to update Web." = "已保存在此 iPad。點“同步”後會更新到網頁端。";
+"Saved on this iPad. Tap Sync to update Web." = "已保存在此 裝置。點“同步”後會更新到網頁端。";
 "Saved pages will appear here." = "收藏的頁面會顯示在這裏。";
 "Scroll to read" = "上下滾動閱讀";
 "Search" = "搜索";
@@ -165,7 +165,7 @@
 "Searches the PDF text layer. Scanned pages need OCR before they can be searched." = "搜索 PDF 的文本層。掃描頁面需要先進行 OCR 才能搜索。";
 "Server address" = "服務器地址";
 "Server handwriting loaded. Local recovery copies kept." = "已載入服務器批註，本機恢復副本已保留。";
-"Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad." = "無法訪問共享文件夾，請重新選擇 iCloud 雲盤文件夾。離線圖書仍保留在此 iPad。";
+"Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad." = "無法訪問共享文件夾，請重新選擇 iCloud 雲盤文件夾。離線圖書仍保留在此 裝置。";
 "Shared folder selected. Connect to your library once to prepare books for offline access." = "已選擇共享文件夾。連接書庫後即可下載圖書供離線閱讀。";
 "Show reading controls" = "顯示閱讀工具欄";
 "Sign in" = "登錄";
@@ -212,3 +212,32 @@
 "Your library is empty" = "書庫中還沒有圖書";
 "Your session expired. Please sign in again." = "登錄已過期，請重新登錄。";
 "iCloud shares copies. Offline access is prepared separately on each device." = "iCloud 用於共享副本，各設備需要分別下載後才能離線閱讀。";
+
+// Account favorites
+"My favorites" = "我的收藏";
+"Add favorite" = "收藏書籍";
+"Remove favorite" = "取消收藏";
+"Loading favorite status..." = "正在載入收藏狀態…";
+"Retry favorite status" = "重試載入收藏狀態";
+"No favorites yet" = "尚未收藏書籍";
+"Open a book and tap the heart to save it here." = "打開書籍，點愛心即可收藏到這裡。";
+
+// Continue reading and cross-device positions
+"Reading position changed on another device." = "另一裝置更新了閱讀位置。";
+"This file changed. Download it again to sync reading progress." = "檔案已變更，請重新下載以同步閱讀進度。";
+"Saved on this device · waiting to sync" = "已儲存在此裝置 · 等待同步";
+"Use cloud position" = "使用雲端位置";
+"Keep this position" = "保留此處位置";
+"Retry sync" = "重試同步";
+"Preparing to read..." = "正在準備閱讀…";
+"Start reading" = "開始閱讀";
+"Continue reading" = "繼續閱讀";
+"Your reading position follows you across devices." = "閱讀位置在同帳號裝置間同步。";
+"Cloud progress unavailable. This device keeps your position." = "暫時無法同步，此裝置的閱讀位置會保留。";
+"Last read" = "上次閱讀";
+
+// iPhone input
+"Draw with one finger · move with two" = "單指書寫 · 雙指移動";
+"Browse" = "瀏覽";
+"Handwriting canvas" = "手寫畫布";
+"%lld strokes" = "%lld 條筆劃";

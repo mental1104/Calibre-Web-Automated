@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block body %}
+<h1>我的收藏</h1>
+<p>收藏按当前账号保存，与 iPad 同步。</p>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<div id="favorite-list" data-url="{{ url_for('favorites.books') }}" data-book-base="{{ url_for('web.show_book', book_id=0) }}" data-cover-base="{{ url_for('web.get_cover', book_id=0) }}">
+  <form id="favorite-search" class="form-inline"><label for="favorite-query">搜索收藏</label> <input id="favorite-query" type="search" class="form-control" placeholder="书名或作者"> <button class="btn btn-default">搜索</button></form>
+  <p id="favorite-status" role="status"></p>
+  <div id="favorite-books" class="row display-flex"></div>
+  <button id="favorite-more" type="button" class="btn btn-default" hidden>加载更多</button>
+  <button id="favorite-retry" type="button" class="btn btn-default" hidden>重试</button>
+</div>
+{% endblock %}
+{% block js %}<script src="{{ url_for('static', filename='js/favorites.js') }}"></script>{% endblock %}

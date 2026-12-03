@@ -77,6 +77,10 @@ def main():
     app.register_blueprint(create_epub_blueprint())
     from .mobile_conversions import create_blueprint as create_mobile_conversions
     app.register_blueprint(create_mobile_conversions())
+    from .favorites import create_blueprint as create_favorites
+    app.register_blueprint(create_favorites())
+    from .reading_progress import create_blueprint as create_reading_progress
+    app.register_blueprint(create_reading_progress())
     app.register_blueprint(opds)
     limiter.limit("3/minute", key_func=request_username)(opds)
     app.register_blueprint(jinjia)

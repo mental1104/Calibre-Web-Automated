@@ -9,8 +9,14 @@ window.startReader=async config=>{
   const binary=atob(config.book),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
   const book=ePub(bytes.buffer,{replacements:'blobUrl'});window.epubBook=book;
   const rendition=book.renderTo('viewer',{width:'100%',height:'100%',flow:'paginated',manager:'default',spread:'none',gap:64,allowScriptedContent:false,allowPopups:false});window.epubRendition=rendition;
+  let locationsReady=false;
+  function readingProgress(){
+    const cfi=rendition.currentLocation()?.start?.cfi;
+    if(cfi)window.webkit.messageHandlers.epub.postMessage({id:0,action:'readingProgress',value:{cfi,progress:locationsReady?book.locations.percentageFromCfi(cfi):null}});
+  }
+
   const paging=window.epubPaging={suspended:false,
-    location(){const loc=rendition.currentLocation();const item=book.spine.get(loc?.start?.index);let title='';function find(items){for(const entry of items||[]){if(entry.href?.split('#')[0].split('/').pop()===item?.href?.split('/').pop())title=entry.label.trim();find(entry.subitems);}}find(book.navigation?.toc);return {cfi:loc?.start?.cfi||'',atStart:!!loc?.atStart,atEnd:!!loc?.atEnd,page:loc?.start?.displayed?.page||1,total:loc?.start?.displayed?.total||1,title};},
+    location(){const loc=rendition.currentLocation();const item=book.spine.get(loc?.start?.index);let title='';function find(items){for(const entry of items||[]){if(entry.href?.split('#')[0].split('/').pop()===item?.href?.split('/').pop())title=entry.label.trim();find(entry.subitems);}}find(book.navigation?.toc);return {progress:locationsReady?book.locations.percentageFromCfi(loc?.start?.cfi):null,cfi:loc?.start?.cfi||'',atStart:!!loc?.atStart,atEnd:!!loc?.atEnd,page:loc?.start?.displayed?.page||1,total:loc?.start?.displayed?.total||1,title};},
     async move(direction){await rendition[direction]();await settle();return this.location();},
     async display(cfi){await rendition.display(cfi);await settle();return this.location();},
     async font(size){const anchor=this.location().cfi;rendition.themes.fontSize(size+'%');await settle();await rendition.display(anchor);await settle();return this.location();},
@@ -28,7 +34,8 @@ window.startReader=async config=>{
   });
   const highlights=LibraryEPUBHighlights.attach({rendition,zh:config.zh,compact:true,load:()=>nativeCall('load'),refresh:()=>nativeCall('sync'),save:items=>nativeCall('save',{items}),onInteraction:value=>post('selection',value),onChanged:()=>post('painted')});window.epubHighlights=highlights;
   await book.ready;await rendition.display(config.position||undefined);await highlights.ready;await settle();
-  rendition.on('relocated',()=>{if(!paging.suspended)post('position',paging.location().cfi);});
+  rendition.on('relocated',()=>{if(!paging.suspended){post('position',paging.location().cfi);readingProgress();}});
+  readingProgress();book.locations.generate(1600).then(()=>{locationsReady=true;if(!paging.suspended)readingProgress();}).catch(()=>{});
   post('ready');
  }catch(error){post('error',String(error));}
 };

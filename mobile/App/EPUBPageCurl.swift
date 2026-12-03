@@ -9,6 +9,7 @@ struct EPUBPaperLocation: Decodable, Equatable {
     let page: Int
     let total: Int
     let title: String
+    var progress: Double? = nil
 }
 
 /// A live page supports selection. Only adjacent pages use snapshots during UIKit's curl.
@@ -185,7 +186,7 @@ final class EPUBPageCurlHost: UIViewController,UIPageViewControllerDataSource,UI
     private func publish(_ location:EPUBPaperLocation){
         model.chapterTitle=location.title;model.chapterPage=location.page;model.chapterPages=location.total
         model.canGoPrevious=previousPage != nil;model.canGoNext=nextPage != nil
-        model.savePosition(location.cfi)
+        model.savePosition(location.cfi,progress:location.progress)
     }
     func turn(forward:Bool,animated:Bool=true){
         guard model.pagingReady,!model.selecting,!preparing,!animating,let target=forward ? nextPage:previousPage,let pager else{return}
@@ -204,7 +205,7 @@ final class EPUBPageCurlHost: UIViewController,UIPageViewControllerDataSource,UI
                 try await suspend(true)
                 let here=try await location("return await window.epubPaging.display(cfi)",arguments:["cfi":target.location.cfi])
                 guard epoch==token else{return}
-                target.location=here;try await suspend(false);target.uncover();model.savePosition(here.cfi)
+                target.location=here;try await suspend(false);target.uncover();model.savePosition(here.cfi,progress:here.progress)
             }catch{if epoch==token{model.paginationError=L10n.text("Could not prepare page turns. Tap Retry.")}}
             guard epoch==token else{return}
             animating=false;model.turning=false;dirty=true;schedule()

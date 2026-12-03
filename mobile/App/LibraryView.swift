@@ -3,7 +3,7 @@ import UIKit
 import PDFKit
 import LibraryConnection
 
-/// iPad 书库使用品牌侧栏和封面网格，详情在内容栏内导航，窄窗口先展示书库。
+/// 同一书库模型服务 iPhone 单栏与 iPad 双栏，所有功能共享。
 struct LibraryView: View {
     @StateObject private var model: LibraryModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -11,6 +11,10 @@ struct LibraryView: View {
     @State private var path: [LibraryBook] = []
     @State private var showOffline = false
     @State private var showConversions = false
+    @State private var showLibraryNavigation = false
+    @State private var openOfflineAfterNavigation = false
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var contentPadding: CGFloat { isPhone ? 16 : 28 }
     @ObservedObject var offline: OfflineLibraryModel
     @Environment(\.dynamicTypeSize) private var typeSize
     let account: LibraryAccount
@@ -32,38 +36,41 @@ struct LibraryView: View {
 
     /// 返回原生双栏导航，搜索仍复用既有可取消请求，不改变认证与分页协议。
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            sidebar.navigationSplitViewColumnWidth(min: typeSize.isAccessibilitySize ? 360 : 220,
-                                                  ideal: typeSize.isAccessibilitySize ? 400 : 240,
-                                                  max: typeSize.isAccessibilitySize ? 460 : 280)
-        } detail: {
-            NavigationStack(path: $path) {
-                bookGrid
-                    .navigationTitle(model.navigationTitle)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.text("Title or author"))
-                    .navigationDestination(for: LibraryBook.self) { book in
-                        BookDetailPane(book: book, model: model, offline: offline)
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Menu {
-                                Button(L10n.text("Offline library")) { showOffline = true }
-                                Button(L10n.text("Cloud conversions")) { showConversions = true }
-                                Button(L10n.text("Disconnect"), role: .destructive, action: onDisconnect)
-                                    .accessibilityIdentifier("disconnectLibrary")
-                            } label: { Label(L10n.text("Account"), systemImage: "person.crop.circle") }
+        Group {
+            if isPhone {
+                NavigationStack(path:$path) {
+                    libraryContent
+                        .toolbar {
+                            ToolbarItem(placement:.topBarLeading) {
+                                Button(L10n.text("Browse"),systemImage:"line.3.horizontal") { showLibraryNavigation=true }
+                                    .labelStyle(.iconOnly).accessibilityIdentifier("openLibraryNavigation")
+                            }
                         }
-                    }
+                }
+            } else {
+                NavigationSplitView(columnVisibility:$columnVisibility,preferredCompactColumn:$compactColumn) {
+                    sidebar.navigationSplitViewColumnWidth(min:typeSize.isAccessibilitySize ? 360:220,
+                                                          ideal:typeSize.isAccessibilitySize ? 400:240,
+                                                          max:typeSize.isAccessibilitySize ? 460:280)
+                } detail: {
+                    NavigationStack(path:$path) { libraryContent }
+                }.navigationSplitViewStyle(.balanced)
             }
-            .toolbarBackground(LibraryStyle.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
         }
-        .navigationSplitViewStyle(.balanced)
+        .toolbarBackground(LibraryStyle.background,for:.navigationBar)
+        .toolbarBackground(.visible,for:.navigationBar)
+        .sheet(isPresented:$showLibraryNavigation,onDismiss: {
+            if openOfflineAfterNavigation { openOfflineAfterNavigation=false;showOffline=true }
+        }) {
+            NavigationStack {
+                sidebar.navigationTitle(L10n.text("Browse")).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement:.confirmationAction) { Button(L10n.text("Done")) { showLibraryNavigation=false } } }
+            }.presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showOffline) { OfflineLibraryView(model: offline) }
         .sheet(isPresented: $showConversions) { CloudConversionSheet(model: model, book: nil, pencil: false, onReady: {}) }
         .onAppear {
-            offline.connect(account)
+            offline.connect(account, client:model.conversionClient)
             // 最大字号优先给书目和详情完整宽度；仍可通过系统侧栏按钮访问账号与导航。
             if typeSize.isAccessibilitySize { columnVisibility = .detailOnly }
         }
@@ -80,6 +87,22 @@ struct LibraryView: View {
         }
     }
 
+    private var libraryContent: some View {
+        bookGrid
+            .navigationTitle(model.navigationTitle).navigationBarTitleDisplayMode(.inline)
+            .searchable(text:$model.search,placement:.navigationBarDrawer(displayMode:.always),prompt:L10n.text("Title or author"))
+            .navigationDestination(for:LibraryBook.self) { book in BookDetailPane(book:book,model:model,offline:offline) }
+            .toolbar {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Menu {
+                        Button(L10n.text("Offline library")) { showOffline=true }
+                        Button(L10n.text("Cloud conversions")) { showConversions=true }
+                        Button(L10n.text("Disconnect"),role:.destructive,action:onDisconnect).accessibilityIdentifier("disconnectLibrary")
+                    } label: { Label(L10n.text("Account"),systemImage:"person.crop.circle") }
+                }
+            }
+    }
+
     /// 侧栏仅保留可用入口；再次选择书库会返回网格并清除搜索，底部可断开账号。
     private var sidebar: some View {
         ScrollView {
@@ -92,13 +115,28 @@ struct LibraryView: View {
                         model.selectShelf(nil)
                         model.search = ""
                         compactColumn = .detail
+                        showLibraryNavigation = false
                     } label: {
                         Label(L10n.text("All books"), systemImage: "books.vertical")
                             .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .foregroundStyle(model.selectedShelf == nil ? LibraryStyle.accent : .primary)
-                            .background(model.selectedShelf == nil ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(model.selectedShelf == nil && !model.showingFavorites ? LibraryStyle.accent : .primary)
+                            .background(model.selectedShelf == nil && !model.showingFavorites ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
-                    Button(L10n.text("Offline library"), systemImage: "arrow.down.circle") { showOffline = true }
+                    Button {
+                        path = []
+                        model.selectFavorites()
+                        compactColumn = .detail
+                        showLibraryNavigation = false
+                    } label: {
+                        Label(L10n.text("My favorites"), systemImage: "heart.fill")
+                            .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            .foregroundStyle(model.showingFavorites ? LibraryStyle.accent : .primary)
+                            .background(model.showingFavorites ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).accessibilityIdentifier("openFavorites")
+                    Button(L10n.text("Offline library"), systemImage: "arrow.down.circle") {
+                        if isPhone && showLibraryNavigation { openOfflineAfterNavigation=true;showLibraryNavigation=false }
+                        else { showOffline=true }
+                    }
                         .padding(14).accessibilityIdentifier("openOfflineLibrary")
                 }
                 shelfSection(L10n.text("SMART LISTS"), items: model.smartLists, icon: "sparkles")
@@ -142,6 +180,7 @@ struct LibraryView: View {
                     path = []
                     model.selectShelf(shelf)
                     compactColumn = .detail
+                    showLibraryNavigation = false
                 } label: {
                     Label(shelf.title, systemImage: icon)
                         .font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
@@ -158,7 +197,7 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(model.search.isEmpty ? (model.selectedShelf?.title ?? L10n.text("Your library")) : L10n.text("Search results"))
+                    Text(model.search.isEmpty ? (model.showingFavorites ? L10n.text("My favorites") : (model.selectedShelf?.title ?? L10n.text("Your library"))) : L10n.text("Search results"))
                         .font(.system(.largeTitle, design: .serif).weight(.semibold))
                     HStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 2).fill(LibraryStyle.accent).frame(width: 20, height: 3)
@@ -166,9 +205,9 @@ struct LibraryView: View {
                         Text(model.countLabel).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 260 : 156,
-                                                     maximum: typeSize.isAccessibilitySize ? 480 : 220), spacing: 24)],
-                          alignment: .leading, spacing: 28) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 260 : (isPhone ? 128 : 156),
+                                                     maximum: typeSize.isAccessibilitySize ? 480 : 220), spacing: isPhone ? 16 : 24)],
+                          alignment: .leading, spacing: isPhone ? 20 : 28) {
                     ForEach(model.books) { book in
                         NavigationLink(value: book) { BookCard(book: book, model: model) }
                             .buttonStyle(.plain).accessibilityIdentifier("book-\(book.id)")
@@ -188,12 +227,12 @@ struct LibraryView: View {
                         .disabled(model.isLoading).accessibilityIdentifier("loadMoreBooks")
                 }
                 if model.books.isEmpty && !model.isLoading && model.errorMessage == nil {
-                    ContentUnavailableView(model.search.isEmpty ? (model.selectedShelf == nil ? L10n.text("Your library is empty") : L10n.text("This list is empty")) : L10n.text("No matching books"),
+                    ContentUnavailableView(model.search.isEmpty ? (model.showingFavorites ? L10n.text("No favorites yet") : model.selectedShelf == nil ? L10n.text("Your library is empty") : L10n.text("This list is empty")) : L10n.text("No matching books"),
                                            systemImage: "books.vertical",
-                                           description: Text(model.search.isEmpty ? L10n.text("Books in this library will appear here.") : L10n.text("Try a different title or author.")))
+                                           description: Text(model.showingFavorites && model.search.isEmpty ? L10n.text("Open a book and tap the heart to save it here.") : model.search.isEmpty ? L10n.text("Books in this library will appear here.") : L10n.text("Try a different title or author.")))
                         .padding(.top, 40)
                 }
-            }.padding(28).frame(maxWidth: 1200, alignment: .leading).frame(maxWidth: .infinity)
+            }.padding(contentPadding).frame(maxWidth: 1200, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(LibraryStyle.background)
         .accessibilityIdentifier("bookList")
@@ -259,7 +298,7 @@ private struct BookCover: View {
 }
 
 /// 书籍详情以封面、元数据和格式卡片组织，继续使用既有只读服务端接口。
-private struct BookDetailPane: View {
+struct BookDetailPane: View {
     let book: LibraryBook
     @ObservedObject var model: LibraryModel
     @ObservedObject var offline: OfflineLibraryModel
@@ -272,22 +311,41 @@ private struct BookDetailPane: View {
     @State private var detail: LibraryBookDetail?
     @State private var errorMessage: String?
     @State private var isLoading = false
+    @State private var activity: ReadingSnapshot?
+    @State private var activityError: String?
+    @Environment(\.scenePhase) private var scenePhase
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var panelPadding: CGFloat { isPhone ? 16:24 }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// 返回可滚动详情，宽度不足或辅助功能大字号时将横向书头折叠为纵向。
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                Group {
+                    if isPhone {
+                        VStack(alignment:.leading,spacing:20) {
+                            HStack(alignment:.top,spacing:16) {
+                                BookCover(book:book,model:model).frame(width:88)
+                                metadata.frame(maxWidth:.infinity,alignment:.leading)
+                            }
+                            continueReading
+                        }
+                    } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 28) {
+                    HStack(alignment: .center, spacing: 24) {
                         BookCover(book: book, model: model).frame(width: 160)
                         metadata.frame(minWidth: typeSize.isAccessibilitySize ? 600 : 240, maxWidth: .infinity, alignment: .leading)
+                        continueReading.frame(width:220)
                     }
                     VStack(alignment: .leading, spacing: 24) {
                         BookCover(book: book, model: model).frame(width: 150).frame(maxWidth: .infinity)
                         metadata
+                        continueReading
                     }
-                }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+                }
+                    }
+                }.padding(panelPadding).frame(maxWidth:.infinity,alignment:.leading).libraryPanel()
                 if isLoading { ProgressView(L10n.text("Loading details...")).padding() }
                 if let errorMessage {
                     VStack(alignment: .leading, spacing: 12) {
@@ -296,16 +354,10 @@ private struct BookDetailPane: View {
                     }.padding(24).libraryPanel()
                 }
                 if let detail {
-                    Button(L10n.text("Pencil handwriting"), systemImage: "pencil.tip") {
-                        if let format = detail.formats.first(where: { $0.name.uppercased() == "PDF" }) {
-                            openPDFWhenReady = true
-                            if let preparedPDF { readingPDF = PDFReadingFile(url: preparedPDF); openPDFWhenReady = false }
-                            else { model.download(book: book, format: format) }
-                        } else { convertForPencil = true; showConversion = true }
-                    }.buttonStyle(.borderedProminent).accessibilityIdentifier("readAndAnnotate")
-                    Button(L10n.text("Convert format"), systemImage: "arrow.triangle.2.circlepath") {
-                        convertForPencil = false; showConversion = true
-                    }.buttonStyle(.bordered).accessibilityIdentifier("convertBook")
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:16) { secondaryActions }
+                        VStack(alignment:.leading,spacing:12) { secondaryActions }
+                    }
                     formats(detail)
                     if !detail.description.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
@@ -315,14 +367,14 @@ private struct BookDetailPane: View {
                         }.padding(24).libraryPanel()
                     }
                 }
-            }.padding(28).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
+            }.padding(isPhone ? 16:28).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
         }
         .background(LibraryStyle.background)
         .accessibilityIdentifier("bookDetail")
-        .fullScreenCover(item: $readingPDF) { file in
+        .fullScreenCover(item: $readingPDF, onDismiss: { Task { await loadActivity() } }) { file in
             LibraryPDFReader(file: file.url, title: book.title, annotationContext: model.handwritingContext(book))
         }
-        .fullScreenCover(item: $readingEPUB) { file in
+        .fullScreenCover(item: $readingEPUB, onDismiss: { Task { await loadActivity() } }) { file in
             LibraryEPUBReader(file: file.url, context: model.handwritingContext(book))
         }
         .onChange(of: preparedEPUB) { _, file in
@@ -347,12 +399,89 @@ private struct BookDetailPane: View {
                 readingPDF = PDFReadingFile(url: file)
             }
         }
+        .onChange(of:scenePhase) { _, phase in if phase == .active { Task { await loadActivity() } } }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.text("Book details")).navigationBarTitleDisplayMode(.inline)
         .task(id: book.id) {
             detail = nil
             errorMessage = nil
+            async let state: () = model.loadFavorite(book)
             await load()
+            await loadActivity()
+            await state
+        }
+    }
+
+    @ViewBuilder private var secondaryActions: some View {
+                    Button(L10n.text("Pencil handwriting"), systemImage: "pencil.tip") {
+                        if let format = detail?.formats.first(where: { $0.name.uppercased() == "PDF" }) {
+                            openPDFWhenReady = true
+                            if let preparedPDF { readingPDF = PDFReadingFile(url: preparedPDF); openPDFWhenReady = false }
+                            else { model.download(book: book, format: format) }
+                        } else { convertForPencil = true; showConversion = true }
+                    }.buttonStyle(.bordered).accessibilityIdentifier("readAndAnnotate")
+                    Button(L10n.text("Convert format"), systemImage: "arrow.triangle.2.circlepath") {
+                        convertForPencil = false; showConversion = true
+                    }.buttonStyle(.bordered).accessibilityIdentifier("convertBook")
+    }
+
+    private var primaryFormat: LibraryFormat? {
+        guard let detail else { return nil }
+        if let activity, let format=detail.formats.first(where: { $0.name.uppercased() == activity.format }) { return format }
+        return detail.formats.first(where: { $0.name.uppercased() == "PDF" }) ?? detail.formats.first(where: { $0.name.uppercased() == "EPUB" })
+    }
+    private var preparingReader: Bool {
+        guard openPDFWhenReady || openEPUBWhenReady, let format=primaryFormat else { return false }
+        if case .downloading = model.downloadState(book:book,format:format.name) { return true }
+        return false
+    }
+    private var continueReading: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Button {
+                guard let format=primaryFormat else { return }
+                let pdf=format.name.uppercased() == "PDF"
+                if case .saved(let file)=model.downloadState(book:book,format:format.name) {
+                    if pdf { readingPDF=PDFReadingFile(url:file) } else { readingEPUB=PDFReadingFile(url:file) }
+                } else {
+                    openPDFWhenReady=pdf;openEPUBWhenReady = !pdf
+                    model.download(book:book,format:format)
+                }
+            } label: {
+                VStack(alignment:.leading,spacing:14) {
+                    HStack { Image(systemName:"book.fill").font(.title);Spacer();Image(systemName:"arrow.right").font(.title3) }
+                    Text(L10n.text(preparingReader ? "Preparing to read..." : activity == nil ? "Start reading" : "Continue reading"))
+                        .font(.title2.bold()).fixedSize(horizontal:false,vertical:true)
+                    if let format=primaryFormat {
+                        HStack { Text(format.name.uppercased()).font(.headline);Spacer();if let progress=activity?.progress { Text(progress,format:.percent.precision(.fractionLength(0))).monospacedDigit() } }
+                    }
+                    if let progress=activity?.progress { ProgressView(value:progress).tint(.white) }
+                    if let locator=activity?.locator, let page=locator.page, let count=locator.page_count {
+                        Text(L10n.format("Page %lld of %lld",Int64(page+1),Int64(count))).font(.caption)
+                    }
+                    if let timestamp=activity?.updated_at { HStack { Text(L10n.text("Last read"));Text(Date(timeIntervalSince1970:timestamp),style:.relative) }.font(.caption).opacity(0.85) }
+                }.foregroundStyle(.white).padding(22).frame(maxWidth:.infinity,minHeight:isPhone ? 150:180,alignment:.leading)
+                    .background(LibraryStyle.accent.gradient,in:RoundedRectangle(cornerRadius:18))
+            }.buttonStyle(.plain).disabled(primaryFormat == nil || preparingReader).accessibilityIdentifier("continueReading")
+            if let activityError { Text(activityError).font(.caption).foregroundStyle(.secondary) }
+            else { Text(L10n.text("Your reading position follows you across devices.")).font(.caption).foregroundStyle(.secondary) }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func loadActivity() async {
+        let context=model.handwritingContext(book)
+        let store=ReadingLocalStore(), key=ReadingProgressSync.recentKey(context)
+        let cached=store.recent(key:key)
+        if activity == nil { activity=cached }
+        do {
+            let summary=try await model.conversionClient.readingSummary(bookID:book.id)
+            guard summary.book_uuid.lowercased() == book.uuid.lowercased() else { throw LibraryReadError.invalidResponse }
+            try Task.checkCancellation()
+            if let cached {
+                let local=store.load(key:key+"|"+cached.format+"|"+cached.file_version)
+                activity=(local.draft != nil || local.pending != nil) ? cached : summary.latest
+            } else { activity=summary.latest }
+            activityError=nil
+        } catch {
+            if !Task.isCancelled { activityError=L10n.text("Cloud progress unavailable. This device keeps your position.") }
         }
     }
 
@@ -360,9 +489,22 @@ private struct BookDetailPane: View {
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.text("IN YOUR LIBRARY")).font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(LibraryStyle.accent)
-            Text(book.title).font(.system(.largeTitle, design: .serif).weight(.semibold))
+            Text(book.title).font(.system(isPhone ? .title2:.largeTitle, design: .serif).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detailTitle")
             Text(book.authors).font(.title3).foregroundStyle(.secondary)
+            if let favorite = model.favorites[book.id] {
+                Button(L10n.text(favorite ? "Remove favorite" : "Add favorite"), systemImage: favorite ? "heart.fill" : "heart") {
+                    Task { await model.toggleFavorite(book) }
+                }.buttonStyle(.bordered).disabled(model.favoriteBusy.contains(book.id))
+                    .accessibilityIdentifier("toggleFavorite")
+            } else if model.favoriteBusy.contains(book.id) {
+                ProgressView(L10n.text("Loading favorite status..."))
+            } else {
+                Button(L10n.text("Retry favorite status")) { Task { await model.loadFavorite(book) } }
+            }
+            if let error = model.favoriteError[book.id] {
+                Text(error).font(.caption).foregroundStyle(.red).accessibilityIdentifier("favoriteError")
+            }
             if let series = book.series, !series.isEmpty {
                 Label("\(series) · \(book.series_index ?? "")", systemImage: "books.vertical")
                     .font(.subheadline).foregroundStyle(LibraryStyle.accent)
@@ -400,7 +542,7 @@ private struct BookDetailPane: View {
                 }.padding(16).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
             }
             if detail.formats.isEmpty { Text(L10n.text("No files available")).foregroundStyle(.secondary) }
-        }.padding(24).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+        }.padding(panelPadding).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
     }
 
     private var preparedEPUB: URL? {

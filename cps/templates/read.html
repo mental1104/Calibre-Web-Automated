@@ -242,5 +242,12 @@
       <script src="{{ url_for('static', filename='js/reading/epub-progress.js') }}"></script>
       <script src="{{ url_for('static', filename='js/reading/epub-highlights.js') }}"></script>
       <script src="{{ url_for('static', filename='js/reading/epub-highlight-sync.js') }}"></script>
+    {% if book_format == 'epub' and current_user.is_authenticated %}
+    <script src="{{ url_for('static', filename='js/reading-progress.js') }}"></script>
+    <script defer data-reading-reader data-format="EPUB"
+            data-root="{{ url_for('reading_progress.position', book_id=bookid, fmt='EPUB') }}"
+            data-owner="{{ current_user.id }}" data-csrf="{{ csrf_token() }}"
+            src="{{ url_for('static', filename='js/reading-reader.js') }}"></script>
+    {% endif %}
     </body>
 </html>

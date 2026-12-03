@@ -14,6 +14,7 @@ final class OfflineLibraryModel: ObservableObject {
     @Published private(set) var preparing = Set<String>()
     @Published private(set) var errors: [String: String] = [:]
     private var account: LibraryAccount?
+    private weak var readingClient: LibraryClient?
     private var cloudRoot: URL?
     private var sharedFolder: URL?
     private var query: NSMetadataQuery?
@@ -23,7 +24,7 @@ final class OfflineLibraryModel: ObservableObject {
 
     func handwritingContext(_ record: OfflineBook) -> PDFAnnotationContext? {
         guard let account else { return nil }
-        return PDFAnnotationContext(book: record.book, server: account.server, username: account.username, client: nil)
+        return PDFAnnotationContext(book: record.book, server: account.server, username: account.username, client: readingClient)
     }
 
     /// 恢复最近连接的书库身份，不保存密码或 Cookie，启动时即可读取该账号的离线书目。
@@ -59,7 +60,8 @@ final class OfflineLibraryModel: ObservableObject {
 
     /// 切换书库并恢复用户授权的 iCloud Drive 文件夹；未授权时仍保留本机离线能力。
     /// - Parameter account: 当前登录或最近使用的书库，不包含凭据。
-    func connect(_ account: LibraryAccount) {
+    func connect(_ account: LibraryAccount, client: LibraryClient? = nil) {
+        if let client { readingClient=client }
         if self.account?.server == account.server, self.account?.username == account.username { refresh(); return }
         generation = UUID()
         for task in preparations.values { task.cancel() }
@@ -375,6 +377,7 @@ struct LibraryPDFReader: View {
     @State private var showPageJump = false
     @State private var pageEntry = ""
     private var currentPage: Int { reading.currentPage }
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     @StateObject private var handwriting: PDFHandwritingModel
     @State private var confirmClear = false
     @State private var resolveConflict = false
@@ -403,13 +406,7 @@ struct LibraryPDFReader: View {
                                 if reading.controlsVisible {
                                     VStack(spacing: 8) {
                                         if annotationContext != nil && handwriting.editing {
-                                            HStack {
-                                                ColorPicker(L10n.text("Pen color"), selection: $handwriting.color, supportsOpacity: false).labelsHidden()
-                                                Slider(value: $handwriting.width, in: 1...12) { Text(L10n.text("Pen width")) }.frame(maxWidth: 180)
-                                                Text(L10n.format("%lld pt", Int64(handwriting.width))).font(.caption)
-                                                Toggle(L10n.text("Eraser"), isOn: $handwriting.erasing).toggleStyle(.button)
-                                                Button(L10n.text("Clear page"), role: .destructive) { confirmClear = true }
-                                            }
+                                            drawingControls
                                         }
                                         if annotationContext != nil && (handwriting.editing || handwriting.busy || handwriting.hasConflicts || handwriting.status != L10n.text("Handwriting synced with Web.")) {
                                             Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
@@ -420,7 +417,7 @@ struct LibraryPDFReader: View {
                                                 Button(L10n.format("Back to page %lld", Int64(page)),systemImage:"arrow.uturn.backward") { reading.returnToPreviousPosition() }
                                                     .font(.caption).accessibilityIdentifier("pdfReturnToPosition")
                                             } else {
-                                                Text(handwriting.editing ? L10n.text("Apple Pencil · switch to Read to browse") : (reading.layout == .continuous ? L10n.text("Scroll to read") : L10n.text("Swipe to turn pages")))
+                                                Text(handwriting.editing ? L10n.text(isPhone ? "Draw with one finger · move with two" : "Apple Pencil · switch to Read to browse") : (reading.layout == .continuous ? L10n.text("Scroll to read") : L10n.text("Swipe to turn pages")))
                                                     .font(.caption).foregroundStyle(.secondary)
                                             }
                                             Spacer()
@@ -443,25 +440,29 @@ struct LibraryPDFReader: View {
                                            description: Text(L10n.text("The file may be damaged or password-protected.")))
                 }
             }
+            .safeAreaInset(edge:.top) { if let sync=reading.progressSync { ReadingSyncBanner(sync:sync) } }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button(L10n.text("Contents and pages"),systemImage:"list.bullet.rectangle") { navigation.tab = .contents; showNavigation = true }
-                        .disabled(!reading.prepared).accessibilityIdentifier("pdfNavigation")
+                        .labelStyle(.iconOnly).disabled(!reading.prepared).accessibilityIdentifier("pdfNavigation")
                     if annotationContext != nil {
                         Button(handwriting.editing ? L10n.text("Read") : L10n.text("Annotate"), systemImage: handwriting.editing ? "book" : "pencil.tip") {
                             handwriting.flush(); reading.controlsVisible = true; handwriting.editing.toggle()
-                        }.disabled(!handwriting.ready).accessibilityIdentifier("toggleHandwriting")
+                        }.labelStyle(.iconOnly).disabled(!handwriting.ready).accessibilityIdentifier("toggleHandwriting")
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button(L10n.text("Search PDF"),systemImage:"magnifyingglass") { navigation.tab = .search; showNavigation = true }
-                        .disabled(!reading.prepared).accessibilityIdentifier("pdfSearch")
-                    if annotationContext != nil {
-                        Button(L10n.text("Sync"), systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize() } }
+                        .labelStyle(.iconOnly).disabled(!reading.prepared).accessibilityIdentifier("pdfSearch")
+                    if annotationContext != nil && !isPhone {
+                        Button(L10n.text("Sync"), systemImage: "arrow.triangle.2.circlepath") { Task { await handwriting.synchronize(); await reading.progressSync?.flush() } }
                             .disabled(!handwriting.canSync).accessibilityIdentifier("syncHandwriting")
                     }
                     Menu {
+                        if isPhone && annotationContext != nil {
+                            Button(L10n.text("Sync"),systemImage:"arrow.triangle.2.circlepath") { Task { await handwriting.synchronize();await reading.progressSync?.flush() } }.disabled(!handwriting.canSync)
+                        }
                         Button(L10n.text("Desktop annotations")) { showWebNotes = true }
                         Picker(L10n.text("Reading direction"), selection: $reading.layout) {
                             Text(L10n.text("Continuous scroll")).tag(PDFReadingLayout.continuous)
@@ -477,7 +478,7 @@ struct LibraryPDFReader: View {
                             .disabled(handwriting.editing)
                     } label: { Label(L10n.text("Reading settings"), systemImage: "slider.horizontal.3") }
                     .accessibilityIdentifier("pdfReadingSettings")
-                    Button(L10n.text("Done")) { reading.persist(); handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
+                    Button(L10n.text("Done")) { reading.persist(); reading.progressSync?.finish(); handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
                 }
             }
             .toolbar(reading.controlsVisible ? .visible : .hidden, for: .navigationBar)
@@ -487,8 +488,8 @@ struct LibraryPDFReader: View {
                 navigation.prepare(reading)
                 await handwriting.start()
             }
-            .onDisappear { navigation.cancelSearch(); reading.persist(); handwriting.flush() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { reading.persist(); handwriting.flush() } }
+            .onDisappear { navigation.cancelSearch(); reading.persist(); reading.progressSync?.finish(); handwriting.flush() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { reading.persist(); reading.progressSync?.finish(); handwriting.flush() } else { Task { await reading.progressSync?.flush() } } }
             .sheet(isPresented:$showNavigation) {
                 PDFNavigationPanel(model:navigation,reading:reading) {
                     handwriting.flush(); handwriting.editing = false; reading.controlsVisible = true
@@ -541,6 +542,31 @@ struct LibraryPDFReader: View {
         }
         .tint(LibraryStyle.accent).preferredColorScheme(.dark)
     }
+    @ViewBuilder private var drawingControls: some View {
+        if isPhone {
+            VStack(spacing:10) {
+                HStack {
+                    ColorPicker(L10n.text("Pen color"),selection:$handwriting.color,supportsOpacity:false).labelsHidden()
+                    Slider(value:$handwriting.width,in:1...12) { Text(L10n.text("Pen width")) }
+                    Text(L10n.format("%lld pt",Int64(handwriting.width))).font(.caption).monospacedDigit()
+                }
+                HStack {
+                    Toggle(L10n.text("Eraser"),isOn:$handwriting.erasing).toggleStyle(.button)
+                    Spacer()
+                    Button(L10n.text("Clear page"),role:.destructive) { confirmClear=true }
+                }
+            }
+        } else {
+            HStack {
+                ColorPicker(L10n.text("Pen color"),selection:$handwriting.color,supportsOpacity:false).labelsHidden()
+                Slider(value:$handwriting.width,in:1...12) { Text(L10n.text("Pen width")) }.frame(maxWidth:180)
+                Text(L10n.format("%lld pt",Int64(handwriting.width))).font(.caption)
+                Toggle(L10n.text("Eraser"),isOn:$handwriting.erasing).toggleStyle(.button)
+                Button(L10n.text("Clear page"),role:.destructive) { confirmClear=true }
+            }
+        }
+    }
+
 }
 
 /// 单页模式交给 PDFKit 的分页控制器处理滑动，保留原生缩放和文字选择。
@@ -607,6 +633,7 @@ struct LibraryPDFCanvas: UIViewRepresentable {
                 view.restoreAfterDocumentChange(anchor)
             }
             context.coordinator.handwritingProvider?.update()
+            view.setFingerDrawing(isPhone:UIDevice.current.userInterfaceIdiom == .phone,editing:handwriting.editing && !handwriting.busy)
         }
         if view.document !== document { view.document = document }
     }

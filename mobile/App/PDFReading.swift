@@ -1,11 +1,13 @@
 import SwiftUI
 import PDFKit
+import PencilKit
 import ObjectiveC
 import CryptoKit
 import LibraryConnection
 
 @MainActor
 final class PDFReadingController: ObservableObject {
+    @Published var progressSync: ReadingProgressSync?
     @Published var prepared = false
     @Published var currentPage = 1
     @Published var layout: PDFReadingLayout = .continuous
@@ -32,6 +34,22 @@ final class PDFReadingController: ObservableObject {
                 currentPage = state.location.page + 1
             }
         }
+        if let context, !digest.isEmpty, pageCount > 0 {
+            let sync=ReadingProgressSync(context:context,format:"PDF",version:digest)
+            let fallback=restoredLocation.map { ReadingLocator(page:$0.page,pageCount:pageCount,x:$0.x,y:$0.y) }
+            if let anchor=await sync.start(fallback:fallback), anchor.page_count == pageCount,
+               let page=anchor.page, let x=anchor.x, let y=anchor.y {
+                restoredLocation=PDFReadingLocation(page:page,x:x,y:y);currentPage=page+1
+            }
+            sync.restore={ [weak self] anchor in
+                guard let self, anchor.page_count == pageCount, let page=anchor.page, let x=anchor.x, let y=anchor.y else { return }
+                let location=PDFReadingLocation(page:page,x:x,y:y)
+                self.restoredLocation=location;self.currentPage=page+1;self.view?.restoreAfterDocumentChange(location)
+            }
+            progressSync=sync
+            let anchor=restoredLocation ?? PDFReadingLocation(page:0,x:0.5,y:1)
+            sync.record(.init(page:anchor.page,pageCount:pageCount,x:anchor.x,y:anchor.y),progress:Double(anchor.page+1)/Double(pageCount),opened:true)
+        }
         prepared = true
     }
     func persist() { view?.recordProgress(force: true) }
@@ -40,6 +58,9 @@ final class PDFReadingController: ObservableObject {
         restoredLocation = location
         let state = PDFReadingState(location: location, layout: layout, fit: fit)
         if state != lastSaved { store.save(state, identity: identity, pageCount: pageCount); lastSaved = state }
+        if location.isValid(pageCount:pageCount) {
+            progressSync?.record(.init(page:location.page,pageCount:pageCount,x:location.x,y:location.y),progress:Double(location.page+1)/Double(pageCount))
+        }
     }
     func rememberCurrentPosition(destination: PDFReadingLocation? = nil) {
         guard let view, !view.isRestoring, let location = view.snapshot() else { return }
@@ -77,6 +98,7 @@ private final class PDFChromeTapDelegate: NSObject, UIGestureRecognizerDelegate 
 
 final class ReadingPDFView: PDFView {
     weak var reading: PDFReadingController?
+    private var fingerScrollDefaults: [ObjectIdentifier:(UIScrollView,Int)] = [:]
     private var previousSize = CGSize.zero
     private var activeLayout: PDFReadingLayout?
     private var activeFit: PDFReadingFit?
@@ -96,6 +118,22 @@ final class ReadingPDFView: PDFView {
         }
     }
     deinit { timer?.invalidate() }
+    func setFingerDrawing(isPhone: Bool, editing: Bool) {
+        if !isPhone || !editing {
+            for (_,entry) in fingerScrollDefaults { entry.0.panGestureRecognizer.minimumNumberOfTouches=entry.1 }
+            fingerScrollDefaults.removeAll();return
+        }
+        func visit(_ node:UIView) {
+            if node is PKCanvasView { return }
+            if let scroll=node as? UIScrollView {
+                let key=ObjectIdentifier(scroll)
+                if fingerScrollDefaults[key] == nil { fingerScrollDefaults[key]=(scroll,scroll.panGestureRecognizer.minimumNumberOfTouches) }
+                scroll.panGestureRecognizer.minimumNumberOfTouches=2
+            }
+            for child in node.subviews { visit(child) }
+        }
+        visit(self)
+    }
     func attach(_ controller: PDFReadingController) {
         guard reading !== controller else { return }
         reading = controller; controller.view = self

@@ -57,3 +57,21 @@
 登录适配已通过 11 项离线 HTTP 响应桩测试；这不等于真实服务登录验收，也不覆盖 Cookie 的真实 HTTP 往返或 Apple 平台行为。现网仅验证无凭据 GET：登录页返回 200 HTML，受保护书库列表返回 302。未提交真实凭据，未变更生产配置或书库。
 
 iPad 的 Apple SDK 编译、模拟器与真机登录、会话保持、横竖屏及分屏验收仍待完成。iPhone 入口须在 iPad 功能验证通过后再增加。
+
+## Favorites v1 (2026-12-02)
+
+Authenticated cookie session and existing CSRF protection are required. Paths retain the configured reverse-proxy prefix.
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/api/mobile/v1/favorites?search=&offset=0&limit=30` | `{total,totalNotFiltered,rows:[LibraryBook]}`; title/author search, stable title/id order, maximum limit 100 |
+| GET | `/api/mobile/v1/books/{id}/favorite` | `{book_id,favorite}` for a currently visible book |
+| PUT | `/api/mobile/v1/books/{id}/favorite` | JSON `{favorite:true/false}` and `X-CSRFToken`; returns authoritative state |
+
+Rows follow current account visibility. State is private to the account, library and book UUID; deleting a book does not transfer favorites to a reused integer ID. A repeated PUT has the same effect. Responses use `Cache-Control: private, no-store`. Missing authentication returns 401; missing/inaccessible books return 404; malformed payload/pagination or missing CSRF return 400. Latest completed write wins between devices. No offline mutation queue is implemented.
+
+## Reading progress v1 (2026-12-02)
+
+`GET /api/mobile/v1/books/{id}/reading` returns `{book_uuid,latest,formats}` for current PDF/EPUB bytes. `GET/PUT /api/mobile/v1/books/{id}/reading/{PDF|EPUB}` reads/saves a per-format snapshot keyed by account, library, book UUID and file SHA-256. Snapshot fields: `book_uuid`, `format`, `file_version`, `revision`, `locator`, `progress`, `updated_at`. PDF locator: zero-based `page`, `page_count`, normalized crop-box `x/y`; EPUB locator: `cfi`. Progress may be null while EPUB text locations are being generated. GET may also return a refreshed `csrf_token`, which is used only in memory.
+
+PUT uses an explicit `file_version`, `base_revision`, unique `mutation_id`, `locator` and `progress`; standard CSRF headers are required. A replay returns its original result. A stale base returns 409 `progress_conflict` with `current`; changed bytes return 409 `file_changed`. Clients retain an immutable pending request and the newest draft locally until confirmed, then ask for explicit conflict resolution. A CSRF-related 400 refreshes the token with GET and retries the identical mutation once. Existing local iPad positions are retained as the first-open fallback.

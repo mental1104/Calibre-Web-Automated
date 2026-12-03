@@ -15,15 +15,15 @@
 "Account" = "Account";
 "All books" = "All books";
 "Annotate" = "Annotate";
-"Another copy has newer handwriting. Your changes are kept on this iPad." = "Another copy has newer handwriting. Your changes are kept on this iPad.";
+"Another copy has newer handwriting. Your changes are kept on this iPad." = "Another copy has newer handwriting. Your changes are kept on this device.";
 "Another device changed this highlight. Your local copy is kept." = "Another device changed this highlight. Your local copy is kept.";
 "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept." = "Apple Pencil requires PDF. Convert in the cloud to continue; the original EPUB is kept.";
 "Apple Pencil · switch to Read to browse" = "Apple Pencil · switch to Read to browse";
 "Available formats" = "Available formats";
 "Available offline" = "Available offline";
-"Available offline on this iPad." = "Available offline on this iPad.";
+"Available offline on this iPad." = "Available offline on this device.";
 "Available offline · %@" = "Available offline · %@";
-"Available on this iPad. Could not save an iCloud copy; open Offline library to retry." = "Available on this iPad. Could not save an iCloud copy; open Offline library to retry.";
+"Available on this iPad. Could not save an iCloud copy; open Offline library to retry." = "Available on this device. Could not save an iCloud copy; open Offline library to retry.";
 "BROWSE" = "BROWSE";
 "Back to page %lld" = "Back to page %lld";
 "Book details" = "Book details";
@@ -35,8 +35,8 @@
 "Browse pages" = "Browse pages";
 "Cancel" = "Cancel";
 "Checking app..." = "Checking app...";
-"Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad." = "Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad.";
-"Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad." = "Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad.";
+"Choose an accessible folder in iCloud Drive. Existing offline books remain on this iPad." = "Choose an accessible folder in iCloud Drive. Existing offline books remain on this device.";
+"Choose an iCloud Drive folder to share offline copies. Books remain available on this iPad." = "Choose an iCloud Drive folder to share offline copies. Books remain available on this device.";
 "Choose iCloud Drive folder" = "Choose iCloud Drive folder";
 "Choose which handwriting to publish. Recovery copies are kept." = "Choose which handwriting to publish. Recovery copies are kept.";
 "Clear" = "Clear";
@@ -61,7 +61,7 @@
 "Could not open this EPUB or its highlights." = "Could not open this EPUB or its highlights.";
 "Could not prepare offline access. Check iCloud and try again." = "Could not prepare offline access. Check iCloud and try again.";
 "Could not prepare page turns. Tap Retry." = "Could not prepare page turns. Tap Retry.";
-"Could not remove offline access on this iPad." = "Could not remove offline access on this iPad.";
+"Could not remove offline access on this iPad." = "Could not remove offline access on this device.";
 "Could not remove the local file. Please try again." = "Could not remove the local file. Please try again.";
 "Could not save handwriting. Keep this page open and retry." = "Could not save handwriting. Keep this page open and retry.";
 "Description" = "Description";
@@ -110,7 +110,7 @@
 "No matching text" = "No matching text";
 "OK" = "OK";
 "Offline library" = "Offline library";
-"On this iPad" = "On this iPad";
+"On this iPad" = "On this device";
 "Open book" = "Open book";
 "Opening EPUB..." = "Opening EPUB...";
 "Opening PDF…" = "Opening PDF…";
@@ -124,11 +124,11 @@
 "Password" = "Password";
 "Pen color" = "Pen color";
 "Pen width" = "Pen width";
-"Pencil handwriting" = "Pencil handwriting";
+"Pencil handwriting" = "Handwriting";
 "Preparing offline access · %@" = "Preparing offline access · %@";
 "Preparing offline access..." = "Preparing offline access...";
 "Previous page" = "Previous page";
-"Publish this iPad's copy" = "Publish this iPad's copy";
+"Publish this iPad's copy" = "Publish this device's copy";
 "Queued" = "Queued";
 "Read" = "Read";
 "Read EPUB and highlight" = "Read EPUB and highlight";
@@ -143,7 +143,7 @@
 "Remove" = "Remove";
 "Remove bookmark" = "Remove bookmark";
 "Remove bookmark from this page" = "Remove bookmark from this page";
-"Remove from this iPad" = "Remove from this iPad";
+"Remove from this iPad" = "Remove from this device";
 "Rename" = "Rename";
 "Rename bookmark" = "Rename bookmark";
 "Resolve handwriting conflict" = "Resolve handwriting conflict";
@@ -154,7 +154,7 @@
 "Save" = "Save";
 "Saved login information could not be removed." = "Saved login information could not be removed.";
 "Saved login information could not be removed. Please try disconnecting again." = "Saved login information could not be removed. Please try disconnecting again.";
-"Saved on this iPad. Tap Sync to update Web." = "Saved on this iPad. Tap Sync to update Web.";
+"Saved on this iPad. Tap Sync to update Web." = "Saved on this device. Tap Sync to update Web.";
 "Saved pages will appear here." = "Saved pages will appear here.";
 "Scroll to read" = "Scroll to read";
 "Search" = "Search";
@@ -165,7 +165,7 @@
 "Searches the PDF text layer. Scanned pages need OCR before they can be searched." = "Searches the PDF text layer. Scanned pages need OCR before they can be searched.";
 "Server address" = "Server address";
 "Server handwriting loaded. Local recovery copies kept." = "Server handwriting loaded. Local recovery copies kept.";
-"Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad." = "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad.";
+"Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this iPad." = "Shared folder access is unavailable. Choose the iCloud Drive folder again; offline books remain on this device.";
 "Shared folder selected. Connect to your library once to prepare books for offline access." = "Shared folder selected. Connect to your library once to prepare books for offline access.";
 "Show reading controls" = "Show reading controls";
 "Sign in" = "Sign in";
@@ -212,3 +212,32 @@
 "Your library is empty" = "Your library is empty";
 "Your session expired. Please sign in again." = "Your session expired. Please sign in again.";
 "iCloud shares copies. Offline access is prepared separately on each device." = "iCloud shares copies. Offline access is prepared separately on each device.";
+
+// Account favorites
+"My favorites" = "My favorites";
+"Add favorite" = "Add favorite";
+"Remove favorite" = "Remove favorite";
+"Loading favorite status..." = "Loading favorite status...";
+"Retry favorite status" = "Retry favorite status";
+"No favorites yet" = "No favorites yet";
+"Open a book and tap the heart to save it here." = "Open a book and tap the heart to save it here.";
+
+// Continue reading and cross-device positions
+"Reading position changed on another device." = "Reading position changed on another device.";
+"This file changed. Download it again to sync reading progress." = "This file changed. Download it again to sync reading progress.";
+"Saved on this device · waiting to sync" = "Saved on this device · waiting to sync";
+"Use cloud position" = "Use cloud position";
+"Keep this position" = "Keep this position";
+"Retry sync" = "Retry sync";
+"Preparing to read..." = "Preparing to read...";
+"Start reading" = "Start reading";
+"Continue reading" = "Continue reading";
+"Your reading position follows you across devices." = "Your reading position follows you across devices.";
+"Cloud progress unavailable. This device keeps your position." = "Cloud progress unavailable. This device keeps your position.";
+"Last read" = "Last read";
+
+// iPhone input
+"Draw with one finger · move with two" = "Draw with one finger · move with two";
+"Browse" = "Browse";
+"Handwriting canvas" = "Handwriting canvas";
+"%lld strokes" = "%lld strokes";

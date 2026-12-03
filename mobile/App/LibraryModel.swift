@@ -11,18 +11,54 @@ enum BookDownloadState {
 @MainActor
 final class LibraryModel: ObservableObject {
     @Published var search = ""
+    @Published private(set) var showingFavorites = false
+    @Published private(set) var favorites: [Int: Bool] = [:]
+    @Published private(set) var favoriteBusy: Set<Int> = []
+    @Published private(set) var favoriteError: [Int: String] = [:]
+
+    func selectFavorites() {
+        selectShelf(nil)
+        showingFavorites = true
+        generation += 1
+        search = ""; books = []; total = 0; canLoadMore = false; errorMessage = nil
+    }
+
+    func loadFavorite(_ book: LibraryBook) async {
+        guard !favoriteBusy.contains(book.id) else { return }
+        favoriteBusy.insert(book.id)
+        favoriteError[book.id] = nil
+        defer { favoriteBusy.remove(book.id) }
+        do { favorites[book.id] = try await client.favorite(bookID: book.id) }
+        catch {
+            if !Task.isCancelled && !handleSession(error) { favoriteError[book.id] = error.localizedDescription }
+        }
+    }
+
+    func toggleFavorite(_ book: LibraryBook) async {
+        guard let current = favorites[book.id], !favoriteBusy.contains(book.id) else { return }
+        favoriteBusy.insert(book.id)
+        favoriteError[book.id] = nil
+        defer { favoriteBusy.remove(book.id) }
+        do {
+            favorites[book.id] = try await client.setFavorite(bookID: book.id, favorite: !current)
+            if showingFavorites { await load() }
+        } catch {
+            if !Task.isCancelled && !handleSession(error) { favoriteError[book.id] = error.localizedDescription }
+        }
+    }
     @Published private(set) var selectedShelf: LibraryShelf?
     @Published private(set) var shelves: [LibraryShelf] = []
     @Published private(set) var smartLists: [LibraryShelf] = []
     @Published private(set) var shelfError: String?
     @Published private(set) var isLoadingShelves = false
-    var requestKey: String { (selectedShelf?.id ?? "all") + "\n" + search }
-    var navigationTitle: String { selectedShelf?.title ?? L10n.text("Books") }
+    var requestKey: String { (showingFavorites ? "favorites" : (selectedShelf?.id ?? "all")) + "\n" + search }
+    var navigationTitle: String { showingFavorites ? L10n.text("My favorites") : (selectedShelf?.title ?? L10n.text("Books")) }
     var countLabel: String { selectedShelf != nil && canLoadMore ? L10n.format("%lld+ books", Int64(total)) : L10n.books(total) }
 
     /// 切换范围时立即使旧请求失效，防止上一书架响应写进新列表。
     func selectShelf(_ shelf: LibraryShelf?) {
-        guard selectedShelf != shelf else { return }
+        guard selectedShelf != shelf || showingFavorites else { return }
+        showingFavorites = false
         generation += 1
         selectedShelf = shelf
         search = ""
@@ -120,7 +156,7 @@ final class LibraryModel: ObservableObject {
                 followingOffset = page.nextOffset ?? 0
                 more = page.nextOffset != nil
             } else {
-                let page = try await client.books(query: currentQuery, offset: offset)
+                let page = try await (showingFavorites ? client.favoriteBooks(query: currentQuery, offset: offset) : client.books(query: currentQuery, offset: offset))
                 rows = page.rows
                 pageTotal = page.total
                 followingOffset = offset + rows.count

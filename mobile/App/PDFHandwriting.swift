@@ -310,7 +310,7 @@ final class HandwritingPageOverlay: UIView {
         super.init(frame: .zero)
         backgroundColor = .clear
         canvas.backgroundColor = .clear; canvas.isOpaque = false
-        canvas.drawingPolicy = .pencilOnly; canvas.maximumSupportedContentVersion = .version2; canvas.isScrollEnabled = false
+        canvas.drawingPolicy = UIDevice.current.userInterfaceIdiom == .phone ? .anyInput : .pencilOnly; canvas.maximumSupportedContentVersion = .version2; canvas.isScrollEnabled = false
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.contentInset = .zero
         canvas.contentSize = CGSize(width: geometry.width, height: geometry.height)
@@ -367,6 +367,8 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
         let overlay = HandwritingPageOverlay(geometry: model.geometry(index))
         overlay.pdfView = view; overlay.page = page; overlay.canvas.delegate = self
         overlay.canvas.tag = index
+        overlay.canvas.accessibilityIdentifier = "handwritingCanvas-\(index)"
+        overlay.canvas.accessibilityLabel = L10n.text("Handwriting canvas")
         overlays[index] = overlay
         configure(overlay, page: index)
         return overlay
@@ -380,6 +382,9 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
         if overlay.canvas.drawing != drawing { overlay.canvas.drawing = drawing }
         overlay.setWebItems(model.webPages[page]?.items ?? [])
         overlay.canvas.tool = model.tool
+        overlay.canvas.isAccessibilityElement = model.editing
+        overlay.canvas.accessibilityElementsHidden = !model.editing
+        overlay.canvas.accessibilityValue = L10n.format("%lld strokes",Int64(drawing.strokes.count))
         overlay.isUserInteractionEnabled = model.editing && !model.busy && model.isEditable(page)
         applying = false
         overlay.setNeedsLayout()
@@ -410,6 +415,7 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !applying else { return }
         model.changed(canvasView.drawing, page: canvasView.tag)
+        canvasView.accessibilityValue = L10n.format("%lld strokes",Int64(canvasView.drawing.strokes.count))
     }
 }
 

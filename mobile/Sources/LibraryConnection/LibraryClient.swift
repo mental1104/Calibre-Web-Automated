@@ -435,6 +435,101 @@ public final class LibraryClient {
         return data
     }
 
+    public func readingSummary(bookID: Int) async throws -> ReadingSummary {
+        let value = try JSONDecoder().decode(ReadingSummary.self, from: await readingRequest(bookID:bookID,format:nil))
+        guard value.formats.allSatisfy({ $0.isValid && $0.book_uuid == value.book_uuid }),
+              value.latest.map({ $0.isValid && $0.book_uuid == value.book_uuid && value.formats.contains($0) }) ?? true else { throw LibraryReadError.invalidResponse }
+        return value
+    }
+    public func readingPosition(bookID: Int, format: String) async throws -> ReadingSnapshot {
+        let value = try JSONDecoder().decode(ReadingSnapshot.self, from: await readingRequest(bookID:bookID,format:format))
+        guard value.isValid, value.format == format else { throw LibraryReadError.invalidResponse }
+        return value
+    }
+    public func saveReadingPosition(bookID: Int, format: String, upload: ReadingUpload) async throws -> ReadingSnapshot {
+        let value = try JSONDecoder().decode(ReadingSnapshot.self, from: await readingRequest(bookID:bookID,format:format,body:JSONEncoder().encode(upload)))
+        guard value.isValid, value.format == format, value.file_version == upload.file_version else { throw LibraryReadError.invalidResponse }
+        return value
+    }
+    private func readingRequest(bookID: Int, format: String?, body: Data? = nil, refreshed: Bool = false) async throws -> Data {
+        if let format, !["PDF","EPUB"].contains(format) { throw LibraryReadError.invalidResponse }
+        var request = URLRequest(url: server.appendingPathComponent("api/mobile/v1/books/\(bookID)/reading" + (format.map { "/" + $0 } ?? "")))
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        if let body {
+            guard let annotationCSRF else { throw LibraryReadError.sessionExpired }
+            request.httpMethod="PUT"; request.httpBody=body
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.setValue(annotationCSRF,forHTTPHeaderField:"X-CSRFToken")
+            request.setValue(server.appendingPathComponent("login").absoluteString,forHTTPHeaderField:"Referer")
+        }
+        let (data, raw) = try await session.data(for:request)
+        guard let response=raw as? HTTPURLResponse else { throw LibraryReadError.invalidResponse }
+        if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path { throw LibraryReadError.sessionExpired }
+        if response.statusCode == 403 { throw LibraryReadError.forbidden }
+        if response.statusCode == 404 { throw LibraryReadError.missingBook }
+        if response.statusCode == 400, body != nil, !refreshed {
+            _=try await readingRequest(bookID:bookID,format:format)
+            return try await readingRequest(bookID:bookID,format:format,body:body,refreshed:true)
+        }
+        if response.statusCode == 409 {
+            struct Failure: Decodable { let error:String; let current:ReadingSnapshot? }
+            let failure=try JSONDecoder().decode(Failure.self,from:data)
+            if failure.error == "file_changed" { throw ReadingSyncError.differentFile }
+            if let current=failure.current, current.isValid { throw ReadingSyncError.conflict(current) }
+        }
+        guard response.statusCode == 200, response.url?.path == request.url?.path, response.mimeType == "application/json" else { throw LibraryReadError.invalidResponse }
+        struct Token: Decodable { let csrf_token: String? }
+        if let token=(try? JSONDecoder().decode(Token.self,from:data))?.csrf_token, !token.isEmpty { annotationCSRF=token }
+        return data
+    }
+
+    /// Explicit state makes retries safe: a repeated save cannot toggle a favorite off.
+    public func favorite(bookID: Int) async throws -> Bool {
+        try await favoriteState(bookID: bookID, value: nil)
+    }
+
+    public func setFavorite(bookID: Int, favorite: Bool) async throws -> Bool {
+        try await favoriteState(bookID: bookID, value: favorite)
+    }
+
+    public func favoriteBooks(query: String = "", offset: Int = 0, limit: Int = 30) async throws -> LibraryPage {
+        guard offset >= 0, (1...100).contains(limit) else { throw LibraryReadError.invalidResponse }
+        var url = URLComponents(url: server.appendingPathComponent("api/mobile/v1/favorites"), resolvingAgainstBaseURL: false)!
+        url.queryItems = [URLQueryItem(name: "search", value: query), URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: String(limit))]
+        let page = try JSONDecoder().decode(LibraryPage.self, from: await favoriteRequest(url.url!))
+        guard page.total >= 0, page.totalNotFiltered >= page.total, page.rows.count <= limit else { throw LibraryReadError.invalidResponse }
+        return page
+    }
+
+    private func favoriteState(bookID: Int, value: Bool?) async throws -> Bool {
+        struct State: Decodable { let book_id: Int; let favorite: Bool }
+        let body = try value.map { try JSONEncoder().encode(["favorite": $0]) }
+        let url = server.appendingPathComponent("api/mobile/v1/books/\(bookID)/favorite")
+        let state = try JSONDecoder().decode(State.self, from: await favoriteRequest(url, body: body))
+        guard state.book_id == bookID else { throw LibraryReadError.invalidResponse }
+        return state.favorite
+    }
+
+    private func favoriteRequest(_ url: URL, body: Data? = nil) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            guard let annotationCSRF else { throw LibraryReadError.sessionExpired }
+            request.httpMethod = "PUT"; request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(annotationCSRF, forHTTPHeaderField: "X-CSRFToken")
+            request.setValue(server.appendingPathComponent("login").absoluteString, forHTTPHeaderField: "Referer")
+        }
+        let (data, raw) = try await session.data(for: request)
+        guard let response = raw as? HTTPURLResponse else { throw LibraryReadError.invalidResponse }
+        if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path { throw LibraryReadError.sessionExpired }
+        if response.statusCode == 403 { throw LibraryReadError.forbidden }
+        if response.statusCode == 404 { throw LibraryReadError.missingBook }
+        if response.statusCode == 429 { throw LibraryReadError.rateLimited }
+        guard response.statusCode == 200, response.url?.path == url.path, response.mimeType == "application/json" else { throw LibraryReadError.invalidResponse }
+        return data
+    }
+
     public func conversionCapability(bookID: Int) async throws -> ConversionCapability {
         let value = try JSONDecoder().decode(ConversionCapability.self, from: await conversionRequest(path:"books/\(bookID)/conversion"))
         guard value.book_id == bookID else { throw LibraryReadError.invalidResponse }

@@ -9,7 +9,7 @@ var reader;
     EPUBJS.cssPath = calibre.cssPath;
 
     window.reader = reader = ePubReader(calibre.bookUrl, {
-        restore: true,
+        restore: !calibre.highlightRoot,
         requestMethod: calibre.highlightRoot ? async function(url,type) {
             const response = await fetch(url,{credentials:'same-origin',cache:'no-store'});
             if(!response.ok) throw new Error('EPUB unavailable');

@@ -197,7 +197,66 @@ final class LoginModel: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("--ui-library-fixture"), args.contains("--ui-remember-login") else { return }
         var checks: [String: Bool] = [:]
-        if args.contains("--ui-navigation-check") {
+        if args.contains("--ui-reading-progress-check") {
+            let names=(0..<3).map { _ in "reading-device-"+UUID().uuidString }
+            let defaults=names.map { UserDefaults(suiteName:$0)! }
+            defer { for (name,settings) in zip(names,defaults) { settings.removePersistentDomain(forName:name) } }
+            do {
+                let client=try LibraryClient(address:"https://library.example",testProtocol:LibraryUITestProtocol.self)
+                _=try await client.signIn(username:"reader",password:"fixture-password")
+                let book=LibraryBook(id:1,uuid:"11111111-1111-4111-8111-111111111111",title:"Orbit Atlas",authors:"Ada",series:nil,series_index:nil)
+                let context=PDFAnnotationContext(book:book,server:URL(string:"https://library.example")!,username:"reading-fixture",client:client)
+                let version=String(repeating:"a",count:64)
+                let a=ReadingProgressSync(context:context,format:"PDF",version:version,store:ReadingLocalStore(defaults:defaults[0]))
+                let b=ReadingProgressSync(context:context,format:"PDF",version:version,store:ReadingLocalStore(defaults:defaults[1]))
+                let page1=ReadingLocator(page:1,pageCount:10,x:0.5,y:0.8),page2=ReadingLocator(page:2,pageCount:10,x:0.5,y:0.8),page0=ReadingLocator(page:0,pageCount:10,x:0.5,y:1)
+                _=await a.start(fallback:nil);a.record(page1,progress:0.2);await a.flush()
+                checks["reading.saved"] = a.message == nil
+                checks["reading.secondDeviceResumes"] = await b.start(fallback:nil) == page1
+                b.record(page2,progress:0.3);await b.flush()
+                a.record(page0,progress:0.1);await a.flush()
+                checks["reading.staleDeviceProtected"] = a.conflict?.locator == page2
+                a.useCloud();checks["reading.useCloud"] = a.locator == page2 && a.conflict == nil
+                let localContext=PDFAnnotationContext(book:book,server:context.server,username:context.username,client:nil)
+                let offline=ReadingProgressSync(context:localContext,format:"PDF",version:version,store:ReadingLocalStore(defaults:defaults[2]))
+                _=await offline.start(fallback:page0);offline.record(page1,progress:0.2);offline.finish()
+                let reconnected=ReadingProgressSync(context:context,format:"PDF",version:version,store:ReadingLocalStore(defaults:defaults[2]))
+                _=await reconnected.start(fallback:nil)
+                checks["reading.offlineDraftSurvives"] = reconnected.locator == page1 && reconnected.conflict != nil
+                await reconnected.keepHere();checks["reading.explicitOfflineResolution"] = reconnected.conflict == nil && reconnected.message == nil
+                let epub=ReadingProgressSync(context:context,format:"EPUB",version:version,store:ReadingLocalStore(defaults:defaults[2]))
+                _=await epub.start(fallback:nil);epub.record(.init(cfi:"epubcfi(/6/2!/4/2:1)"),progress:0.65);await epub.flush()
+                let summary=try await client.readingSummary(bookID:1)
+                checks["reading.recentFormat"] = summary.latest?.format == "EPUB" && summary.formats.count == 2
+                for sync in [a,b,offline,reconnected,epub] { sync.finish() }
+            } catch { checks["reading.failed"] = false }
+        } else if args.contains("--ui-favorite-check") {
+            do {
+                let client = try LibraryClient(address: "https://library.example", testProtocol: LibraryUITestProtocol.self)
+                let account = try await client.signIn(username: "reader", password: "fixture-password")
+                let library = LibraryModel(client: client, account: account, offline: OfflineLibraryModel(), onExpired: {})
+                await library.load()
+                if let book = library.books.first {
+                    await library.loadFavorite(book)
+                    checks["favorites.initial"] = library.favorites[book.id] == false
+                    await library.toggleFavorite(book)
+                    checks["favorites.saved"] = library.favorites[book.id] == true && library.favoriteError[book.id] == nil
+                    library.selectFavorites()
+                    await library.load()
+                    checks["favorites.catalog"] = library.showingFavorites && library.books.first?.id == book.id && library.total == 1
+                    library.search = "unmatched-query"
+                    await library.load()
+                    checks["favorites.search"] = library.books.isEmpty && library.total == 0
+                    library.search = ""
+                    await library.load()
+                    await library.toggleFavorite(book)
+                    checks["favorites.removed"] = library.favorites[book.id] == false && library.books.isEmpty && library.total == 0
+                    library.selectShelf(nil)
+                    await library.load()
+                    checks["favorites.returnToLibrary"] = !library.showingFavorites && library.books.count == 2
+                }
+            } catch { checks["favorites.failed"] = false }
+        } else if args.contains("--ui-navigation-check") {
             checks = await PDFNavigationDeviceCheck.run()
             if args.contains("--ui-reading-check") { checks.merge(await PDFReadingDeviceCheck.run()) { _,new in new } }
             if args.contains("--ui-annotation-check") { checks.merge(await HandwritingDeviceCheck.run()) { _,new in new } }
