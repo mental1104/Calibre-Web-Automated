@@ -2,6 +2,11 @@
 
 echo "[calibre-binaries-setup] Starting Calibre binaries setup..."
 
+# 本 fork 必须运行随镜像交付的源码；目录缺失或错误导入不能回退到上游冻结实现。
+if [[ -n "${CALIBRE_DEVELOP_FROM:-}" ]]; then
+    /app/calibre/calibre-debug /app/calibre-web-automated/scripts/verify_owned_conversion.py || exit 1
+fi
+
 if [[ ! -f /usr/bin/apt ]]; then
 cat <<-EOF
     ********************************************************

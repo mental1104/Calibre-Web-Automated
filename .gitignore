@@ -37,6 +37,7 @@ cwa.db
 !tests/fixtures/**/*.mobi
 !tests/fixtures/**/*.txt
 !tests/fixtures/**/*.pdf
+!vendor/calibre/resources/quick_start/*.epub
 
 # Dev files
 *.txz

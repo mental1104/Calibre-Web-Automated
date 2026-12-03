@@ -1,0 +1,14 @@
+{
+  "project": "calibre",
+  "version": "9.1.0",
+  "source_url": "https://download.calibre-ebook.com/9.1.0/calibre-9.1.0.tar.xz",
+  "source_sha256": "0f97ec97b5049e732ed1fe5e464c0138149dce1cb23d1da5f6328e9d4a2aa0f3",
+  "included": ["src", "resources", "recipes", "setup", "bypy", "format_docs", "setup.py", "pyproject.toml", "INSTALL.rst", "LICENSE", "COPYRIGHT"],
+  "local_changes": [
+    "src/calibre/ebooks/conversion/plugins/pdf_input.py",
+    "src/calibre/ebooks/pdf/pdftohtml.py",
+    "src/calibre/ebooks/pdf/reflow.py",
+    "src/calibre/gui2/__init__.py"
+  ],
+  "runtime": "Pinned Calibre 9.1.0 launcher, Python, Qt and native extensions; Python engine and resources loaded from this directory"
+}

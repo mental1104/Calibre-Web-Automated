@@ -288,6 +288,13 @@ COPY --from=unrar /usr/bin/unrar-ubuntu /usr/bin/unrar
 # Set calibre environment variable
 ENV CALIBRE_CONFIG_DIR=/config/.config/calibre
 
+# 电子书引擎在本仓库维护；固定 ABI 运行时提供 Python、Qt 和原生扩展。
+COPY vendor/calibre /opt/cwa/calibre-source
+RUN test "$CALIBRE_RELEASE" = "9.1.0"
+ENV CALIBRE_DEVELOP_FROM=/opt/cwa/calibre-source/src \
+    CALIBRE_HEADLESS_SOURCE=1
+RUN /app/calibre/calibre-debug /app/calibre-web-automated/scripts/verify_owned_conversion.py
+
 # Ports and volumes
 WORKDIR /config
 # The default port CWA listens on. Can be overridden with the CWA_PORT_OVERRIDE environment variable.

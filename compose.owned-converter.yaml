@@ -1,0 +1,13 @@
+# 与既有 Compose 合并；源码路径必须显式提供，防止空挂载后退回上游引擎。
+services:
+  calibre-web-automated:
+    environment:
+      CALIBRE_DEVELOP_FROM: /opt/cwa/calibre-source/src
+      CALIBRE_HEADLESS_SOURCE: "1"
+    volumes:
+      - type: bind
+        source: ${CWA_CONVERTER_SOURCE:?Set CWA_CONVERTER_SOURCE to the absolute vendor/calibre directory}
+        target: /opt/cwa/calibre-source
+        read_only: true
+        bind:
+          create_host_path: false
