@@ -1,0 +1,51 @@
+/* 卡片管理控件不改变 Isotope 卡片定位；菜单、工具栏和确认框各自拥有独立层级。 */
+.book-management-root [hidden] {display:none !important;}
+.category-card.book-manageable {position:relative;}
+.book-manageable .book-card-select {position:absolute;z-index:6;top:10px;left:10px;display:grid;place-items:center;width:29px;height:29px;min-height:29px;margin:0;padding:0;border:1px solid #ffffffaa;border-radius:8px;background:#172630b8;color:transparent;font-size:18px;line-height:1;opacity:0;cursor:pointer;box-shadow:0 2px 9px #0003;transition:opacity .12s;}
+.book-manageable:hover .book-card-select,.book-manageable:focus-within .book-card-select,.book-selection-mode .book-card-select {opacity:1;}
+.book-manageable.book-is-selected .book-card-select {color:#fff;background:#a76010;border-color:#f0b65d;opacity:1;}
+.book-manageable.book-is-selected .category-card-cover,.book-manageable.book-is-selected > .cover {outline:3px solid #e9a53e;outline-offset:3px;border-radius:12px;}
+.book-selection-mode .book-manageable {user-select:none;}
+.book-card-select:focus-visible {outline:3px solid #e9a53e;outline-offset:3px;}
+.book-management-root {--manager-surface:#fff;--manager-text:#24323c;--manager-muted:#687987;--manager-border:#dce3e7;--manager-hover:#f0f3f5;}
+body.blur .book-management-root {--manager-surface:#202e38;--manager-text:#edf3f7;--manager-muted:#aabac4;--manager-border:#ffffff26;--manager-hover:#ffffff10;}
+.book-management-launch,.book-selection-bar,.book-management-feedback {position:fixed;z-index:1035;bottom:22px;box-shadow:0 10px 38px #0004;background:var(--manager-surface);color:var(--manager-text);border:1px solid var(--manager-border);border-radius:13px;}
+.book-management-launch {right:24px;padding:12px 19px;font-size:14px;cursor:pointer;min-height:44px;}
+.book-selection-bar {left:calc(50% + 118px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 12px;max-width:calc(100vw - 275px);}
+.book-selection-bar strong {font-size:13px;min-width:100px;line-height:1.6;}
+.book-management-root button {font-family:inherit;}
+.book-selection-bar button,.book-delete-dialog button {padding:8px 12px;border:1px solid var(--manager-border);border-radius:8px;color:var(--manager-text);background:transparent;min-height:40px;white-space:nowrap;cursor:pointer;}
+.book-selection-bar button:hover,.book-delete-dialog button:hover {background:var(--manager-hover);}
+.book-selection-bar [data-selection-actions] {color:#fff;background:#a76010;border-color:transparent;}
+.book-management-root button:disabled {opacity:.5;cursor:wait;}
+.book-actions-menu {position:fixed;z-index:1080;min-width:245px;max-width:min(330px,calc(100vw - 16px));max-height:calc(100dvh - 20px);overflow-y:auto;overscroll-behavior:contain;padding:7px;background:var(--manager-surface);color:var(--manager-text);border:1px solid var(--manager-border);border-radius:12px;box-shadow:0 14px 60px #0006;}
+.book-menu-heading {font-size:12px;line-height:1.6;color:var(--manager-muted);padding:9px 10px;overflow-wrap:anywhere;}
+.book-actions-menu > button,.book-actions-menu > a {display:block;width:100%;padding:9px 11px;min-height:37px;border:0;border-radius:6px;margin:0;text-align:left;font-size:13px;line-height:1.5;color:var(--manager-text);background:transparent;cursor:pointer;text-decoration:none;}
+.book-actions-menu > button:hover,.book-actions-menu > a:hover,.book-actions-menu > button:focus-visible,.book-actions-menu > a:focus-visible {background:var(--manager-hover);color:var(--manager-text);outline:none;text-decoration:none;}
+.book-menu-separator {height:1px;background:var(--manager-border);margin:5px 7px;}
+.book-management-root .book-action-danger {color:#ee9284;}
+.book-delete-dialog .book-action-danger {color:#fff;background:#ab382d;border-color:#ab382d;}
+.book-management-feedback {right:24px;bottom:98px;width:390px;max-width:calc(100vw - 32px);padding:17px 20px;line-height:1.7;font-size:13px;}
+.book-management-feedback [data-feedback-close] {float:right;color:var(--manager-muted);background:transparent;border:0;font-size:22px;line-height:24px;cursor:pointer;margin-left:10px;}
+.book-management-feedback strong {font-weight:600;}
+.book-management-feedback details {margin-top:10px;max-height:180px;overflow:auto;}
+.book-management-feedback summary {cursor:pointer;}
+.book-management-feedback ul {padding-left:20px;margin:10px 0 0;color:var(--manager-muted);}
+.book-delete-dialog {width:490px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 48px);overflow:auto;border:1px solid var(--manager-border);border-radius:17px;background:var(--manager-surface);color:var(--manager-text);padding:26px;box-shadow:0 20px 90px #0007;}
+.book-delete-dialog::backdrop {background:#071017b8;backdrop-filter:blur(3px);}
+.book-delete-dialog h2 {font-size:22px;font-weight:600;margin:0 0 14px;color:var(--manager-text);}
+.book-delete-dialog p {color:var(--manager-muted);line-height:1.9;}
+.book-delete-dialog ul {padding-left:22px;max-height:190px;overflow:auto;line-height:1.9;margin:18px 0 24px;}
+.book-delete-dialog > div {display:flex;justify-content:flex-end;gap:10px;}
+.book-management-launch:focus-visible,.book-selection-bar button:focus-visible,.book-delete-dialog button:focus-visible {outline:2px solid #e9a53e;outline-offset:3px;}
+@media(max-width:767px) {
+ .book-manageable .book-card-select {top:8px;left:8px;opacity:1;width:44px;height:44px;min-height:44px;}
+ .book-management-launch {right:16px;bottom:16px;}
+ .book-selection-bar {left:12px;right:12px;transform:none;max-width:none;bottom:12px;flex-wrap:wrap;gap:7px;padding:10px;}
+ .book-selection-bar strong {flex:1 1 100%;}
+ .book-selection-bar button {flex:1;font-size:12px;padding:8px;}
+ .book-management-feedback {right:12px;bottom:128px;max-width:calc(100vw - 24px);}
+ .book-actions-menu > button,.book-actions-menu > a {min-height:44px;}
+ .book-delete-dialog {padding:22px;}
+}
+@media(prefers-reduced-motion:reduce) {.book-card-select {transition:none !important;}}

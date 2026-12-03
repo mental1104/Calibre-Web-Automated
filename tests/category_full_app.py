@@ -35,6 +35,9 @@ def run() -> None:
     # 本夹具只验收栏目；去重初始化提示在现网已确认，这里使用同样的已确认状态。
     Path('/config/cwa_duplicate_index_setup_notice_1').touch()
     app.jinja_env.auto_reload=True
+    if os.environ.get('BOOK_MANAGEMENT_FIXTURE') == '1':
+        from book_management_fixture import prepare_accounts
+        prepare_accounts(ub.session)
 
     def serve() -> bool:
         """完整应用注册完成后监听隔离端口，供容器外浏览器按正常登录流程验证。"""

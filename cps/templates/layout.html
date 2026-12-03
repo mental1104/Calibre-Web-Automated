@@ -26,6 +26,7 @@
     {% endif %}
     <link href="{{ url_for('static', filename='css/cwa.css') }}" rel="stylesheet" media="screen">
     {% if library_categories %}<link href="{{ url_for('static', filename='css/library-sections.css') }}" rel="stylesheet">{% endif %}
+    {% if book_management_available %}<link href="{{ url_for('static', filename='css/book-management.css') }}" rel="stylesheet">{% endif %}
     {% if current_user.is_authenticated and (current_user.role_admin() or current_user.role_edit()) %}
     <link href="{{ url_for('static', filename='css/duplicates-notifications.css') }}" rel="stylesheet" media="screen">
     {% endif %}
@@ -491,6 +492,7 @@
     <script src="{{ url_for('static', filename='js/annotation-sync.js') }}"></script>
     <script defer data-annotation-status data-owner="{{ current_user.id }}" src="{{ url_for('static', filename='js/annotation-status.js') }}"></script>
     {% if library_categories %}<script defer src="{{ url_for('static', filename='js/library-categories.js') }}"></script>{% endif %}
+    {% if book_management_available %}<script defer data-book-management data-api="{{ url_for('book_management.capabilities') }}" src="{{ url_for('static', filename='js/book-management.js') }}"></script>{% endif %}
     {% endif %}
   </body>
 </html>

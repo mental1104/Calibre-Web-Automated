@@ -57,7 +57,7 @@
             url.search = new URLSearchParams({offset, limit: 30, search}).toString();
             const page = await api(url);
             page.rows.forEach(function (book) {
-                const card = document.createElement("div"); card.className = "col-sm-3 col-lg-2 col-xs-6 book";
+                const card = document.createElement("div"); card.className = "col-sm-3 col-lg-2 col-xs-6 book";card.dataset.managedBookId=book.id;card.dataset.managedBookUuid=book.uuid;card.dataset.managedBookTitle=book.title;
                 const link = document.createElement("a"); link.href = list.dataset.bookBase.replace(/0$/, book.id);
                 const cover = document.createElement("img"); cover.src = list.dataset.coverBase.replace(/0$/, book.id); cover.alt = "";
                 cover.style.cssText = "max-width:100%;height:180px;object-fit:contain;margin-top:20px";
@@ -75,4 +75,5 @@
     more.addEventListener("click", function () { load(false); });
     retry.addEventListener("click", function () { load(false); });
     load(true);
+    window.addEventListener('bookmanagementchange',()=>load(true));
 }());

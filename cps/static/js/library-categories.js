@@ -43,7 +43,7 @@
   query.value=new URL(location.href).searchParams.get('q')||'';
   /** 以文本节点生成 book 卡片；封面失败时使用栏目占位，不插入服务端 HTML。 */
   function card(book){
-   const node=document.createElement('article');node.className='category-card';
+   const node=document.createElement('article');node.className='category-card';node.dataset.managedBookId=book.id;node.dataset.managedBookUuid=book.uuid;node.dataset.managedBookTitle=book.title;
    const link=document.createElement('a');link.className='category-card-link';link.href=root.dataset.bookBase.replace(/0$/,book.id);
    const cover=document.createElement('div');cover.className='category-card-cover';
    const placeholder=document.createElement('span');placeholder.className='category-card-placeholder';placeholder.textContent=title;placeholder.setAttribute('aria-hidden','true');
@@ -83,6 +83,7 @@
   clear?.addEventListener('click',resetSearch);document.querySelector('#category-empty-clear')?.addEventListener('click',resetSearch);
   document.addEventListener('keydown',event=>{const editing=event.target.closest('input,textarea,select,[contenteditable="true"]');if(event.key==='/'&&!editing&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();query.focus();}else if(event.key==='Escape'&&document.activeElement===query){event.preventDefault();resetSearch();}});
   void load(true);
+  window.addEventListener('bookmanagementchange',()=>{void api(root.dataset.config).then(updateNavigation).catch(()=>{});void load(true);});
   const settings=document.querySelector('#category-settings');
   if(settings){
    const panel=settings.closest('details'),toggle=document.querySelector('.category-settings-toggle'),notice=document.querySelector('#category-settings-status'),submit=settings.querySelector('button');submit.disabled=true;
