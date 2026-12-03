@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version:  Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2023-01-21 10:00+0700\n"
 "Last-Translator: Arief Hidayat<arihid95@gmail.com>\n"
 "Language-Team: Arief Hidayat <arihid95@gmail.com>\n"
@@ -447,11 +447,6 @@ msgstr "Terjadi kesalahan yang tidak diketahui. Coba lagi nanti."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "Pengaturan DB tidak dapat ditulisi"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Judul"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1735,11 +1730,6 @@ msgstr "Kesalahan Google OAuth: {}"
 #, fuzzy, python-brace-format
 msgid "OAuth error: {}"
 msgstr "Kesalahan GitHub OAuth: {}"
-
-#: cps/opds.py:200
-#, fuzzy
-msgid "description"
-msgstr "Deskripsi"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7261,6 +7251,14 @@ msgstr "Sinkronkan Rak yang dipilih dengan Kob"
 #, fuzzy
 msgid "Show Read/Unread Section"
 msgstr "Tampilkan pilihan baca/belum dibaca"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Judul"
+
+#, fuzzy
+#~ msgid "description"
+#~ msgstr "Deskripsi"
 
 #, fuzzy
 #~ msgid "EPUB Fixer scheduled successfully"

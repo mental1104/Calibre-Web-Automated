@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version:  Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2021-05-13 11:00+0000\n"
 "Last-Translator: Jonatan Nyberg <jonatan.nyberg.karl@gmail.com>\n"
 "Language-Team: \n"
@@ -440,11 +440,6 @@ msgstr "Ett okänt fel uppstod. Försök igen senare."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr ""
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Titel"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1726,11 +1721,6 @@ msgstr "Google Oauth-fel: {}"
 #, fuzzy, python-brace-format
 msgid "OAuth error: {}"
 msgstr "GitHub Oauth-fel: {}"
-
-#: cps/opds.py:200
-#, fuzzy
-msgid "description"
-msgstr "Beskrivning"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7264,6 +7254,14 @@ msgstr ""
 #, fuzzy
 msgid "Show Read/Unread Section"
 msgstr "Visa läst/oläst val"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Titel"
+
+#, fuzzy
+#~ msgid "description"
+#~ msgstr "Beskrivning"
 
 #, fuzzy
 #~ msgid "EPUB Fixer scheduled successfully"

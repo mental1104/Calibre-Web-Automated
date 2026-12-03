@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2026-02-10 18:28+0800\n"
 "Last-Translator: xlivevil <xlivevil@aliyun.com>\n"
 "Language-Team: zh_Hans_CN <LL@li.org>\n"
@@ -423,10 +423,6 @@ msgstr "发生一个未知错误，请稍后再试。"
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "设置数据库不可写"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-msgid "title"
-msgstr "标题"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1663,10 +1659,6 @@ msgstr "Google Oauth 错误: {}"
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr "OAuth 错误: {}"
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "描述"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7109,6 +7101,12 @@ msgstr "同步所选书架到 Kobo"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "显示已读、未读栏目"
+
+#~ msgid "title"
+#~ msgstr "标题"
+
+#~ msgid "description"
+#~ msgstr "描述"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "转换库操作已成功完成"

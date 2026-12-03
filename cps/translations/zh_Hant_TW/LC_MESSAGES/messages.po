@@ -9,7 +9,7 @@ msgstr ""
 "Project-Id-Version:  Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2026-05-17 20:18+0800\n"
 "Last-Translator: SkyLull <https://github.com/SkyLull>\n"
 "Language-Team: zh_Hans_TW <LL@li.org>\n"
@@ -423,10 +423,6 @@ msgstr "發生一個未知錯誤，請稍後再試。"
 msgid "Settings DB is not Writeable"
 msgstr "設定資料庫無法寫入"
 
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-msgid "title"
-msgstr "標題"
-
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
 msgid "Edit User %(nick)s"
@@ -571,8 +567,8 @@ msgid ""
 "OAuth Redirect Host should not include a path. Use only the base URL (e.g., "
 "https://your-domain.com)"
 msgstr ""
-"OAuth 重新導向主機不應包含路徑。請僅使用根 URL（例如 https://your-domain."
-"com）"
+"OAuth 重新導向主機不應包含路徑。請僅使用根 URL（例如 https://your-"
+"domain.com）"
 
 #: cps/admin.py:2431
 msgid "Password length has to be between 1 and 40"
@@ -1661,10 +1657,6 @@ msgstr "Google Oauth 錯誤: {}"
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr "OAuth 錯誤: {}"
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "簡介"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7096,6 +7088,12 @@ msgstr "同步所選書架到 Kobo"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "顯示已讀/未讀段落"
+
+#~ msgid "title"
+#~ msgstr "標題"
+
+#~ msgid "description"
+#~ msgstr "簡介"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "書庫轉換已成功排程"

@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2025-08-11 07:03+0000\n"
 "Last-Translator: Andrej Kralj\n"
 "Language-Team: Slovenian\n"
@@ -457,11 +457,6 @@ msgstr "Ups! Zgodila se je neznana napaka. Prosimo, poskusite znova pozneje."
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "DB nastavitev ni mogoče zapisati"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Naslov"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1798,11 +1793,6 @@ msgstr "Napaka Google Oauth: {}"
 #, fuzzy, python-brace-format
 msgid "OAuth error: {}"
 msgstr "Napaka GitHub Oauth: {}"
-
-#: cps/opds.py:200
-#, fuzzy
-msgid "description"
-msgstr "Opis"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -4571,8 +4561,8 @@ msgid ""
 "\">kindle-epub-fix.netlify.app</a> tool made by <a href=\"https://github.com/"
 "innocenat\">innocenat</a>."
 msgstr ""
-"To orodje je bilo prilagojeno po orodju <a href=\"https://kindle-epub-fix."
-"netlify.app/\">kindle-epub-fix.netlify.app</a>, ki ga je izdelal <a "
+"To orodje je bilo prilagojeno po orodju <a href=\"https://kindle-epub-"
+"fix.netlify.app/\">kindle-epub-fix.netlify.app</a>, ki ga je izdelal <a "
 "href=\"https://github.com/innocenat\">innocenat</a>."
 
 #: cps/templates/cwa_settings.html:181
@@ -7534,6 +7524,14 @@ msgstr "Usklajevanje izbrane police s Kobo"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Prikaži razdelek Prebrano/neprebrano"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Naslov"
+
+#, fuzzy
+#~ msgid "description"
+#~ msgstr "Opis"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "Pretvorba knjižnice je bila uspešno načrtovana"

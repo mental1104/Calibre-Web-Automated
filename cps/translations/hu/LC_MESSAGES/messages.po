@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2026-02-16 03:01+0100\n"
 "Last-Translator: Kónya Márton <konyamarci52@proton.me>\n"
 "Language-Team: \n"
@@ -455,10 +455,6 @@ msgstr "Ismeretlen hiba történt. Később próbálja újra!"
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "A beállítások adatbázisa nem írható"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-msgid "title"
-msgstr "cím"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1769,10 +1765,6 @@ msgstr "Google Oauth hiba: {}"
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr "OAuth hiba: {}"
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "leírás"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7181,6 +7173,12 @@ msgstr "Kiválasztott polcok szinkronizációja Kobo eszközzel"
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Olvasott/olvasatlan mutatása"
+
+#~ msgid "title"
+#~ msgstr "cím"
+
+#~ msgid "description"
+#~ msgstr "leírás"
 
 #~ msgid "Convert Library scheduled successfully"
 #~ msgstr "Könyvtár konverzió sikeresen ütemezve"

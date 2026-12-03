@@ -7,7 +7,7 @@ msgstr ""
 "Project-Id-Version: Calibre-Web Automated\n"
 "Report-Msgid-Bugs-To: https://github.com/crocodilestick/Calibre-Web-"
 "Automated\n"
-"POT-Creation-Date: 2026-10-01 13:53+0000\n"
+"POT-Creation-Date: 2026-11-29 06:12+0000\n"
 "PO-Revision-Date: 2026-07-02 22:04+0200\n"
 "Last-Translator: Demelja <deemmel@gmail.com>\n"
 "Language-Team: Demelja, deemmel@gmail.com\n"
@@ -438,11 +438,6 @@ msgstr "Ой! Сталася невідома помилка. Спробуйте
 #: cps/admin.py:1826
 msgid "Settings DB is not Writeable"
 msgstr "Не можна записати налаштування БД"
-
-#: cps/admin.py:1845 cps/opds.py:199 cps/web.py:2604 cps/web.py:2729
-#, fuzzy
-msgid "title"
-msgstr "Заголовок"
 
 #: cps/admin.py:1951 cps/admin.py:2822
 #, python-format
@@ -1704,10 +1699,6 @@ msgstr ""
 #, python-brace-format
 msgid "OAuth error: {}"
 msgstr ""
-
-#: cps/opds.py:200
-msgid "description"
-msgstr "опис"
 
 #: cps/opds.py:483
 #, python-brace-format
@@ -7181,6 +7172,13 @@ msgstr ""
 #: cps/templates/user_table.html:157
 msgid "Show Read/Unread Section"
 msgstr "Показати розділ Прочитані/Непрочитані"
+
+#, fuzzy
+#~ msgid "title"
+#~ msgstr "Заголовок"
+
+#~ msgid "description"
+#~ msgstr "опис"
 
 #, fuzzy
 #~ msgid "EPUB Fixer scheduled successfully"
