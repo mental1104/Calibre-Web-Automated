@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
 {% block body %}
+<style>#category-library [hidden] { display:none !important; }</style>
 <h1>{{ category.title }}</h1>
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <div id="category-library" data-url="{{ url_for('library_categories.books', category=category.value) }}" data-config="{{ url_for('library_categories.configuration') }}" data-book-base="{{ url_for('web.show_book', book_id=0) }}" data-cover-base="{{ url_for('web.get_cover', book_id=0) }}">

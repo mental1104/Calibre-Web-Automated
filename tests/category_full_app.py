@@ -14,21 +14,25 @@ def run() -> None:
     ):
         raise RuntimeError('This check requires isolated fixture mounts')
     database=Path('/config/app.db')
-    if database.exists():
-        raise RuntimeError('Fixture account database already exists; use a fresh fixture directory')
+    fresh = not database.exists()
     sys.path.insert(0,'/app/calibre-web-automated')
     from werkzeug.security import generate_password_hash
     from cps import app, ub, config_sql, web_server
     from cps.main import main
 
     ub.init_db(str(database))
-    config_sql._Base.metadata.create_all(ub.session.get_bind())
-    ub.session.add(config_sql._Settings(config_calibre_dir='/calibre-library',config_ratelimiter=False))
-    account=ub.session.query(ub.User).filter(ub.User.name=='admin').one()
-    account.name='category-smoke-admin'
-    account.password=generate_password_hash('fixture-password')
-    ub.session.commit()
+    if fresh:
+        config_sql._Base.metadata.create_all(ub.session.get_bind())
+        ub.session.add(config_sql._Settings(config_calibre_dir='/calibre-library',config_ratelimiter=False))
+        account=ub.session.query(ub.User).filter(ub.User.name=='admin').one()
+        account.name='category-smoke-admin'
+        account.password=generate_password_hash('fixture-password')
+        ub.session.commit()
+    else:
+        # 只允许重开已知的合成账号库，不能把其他配置库当作测试环境。
+        ub.session.query(ub.User).filter(ub.User.name=='category-smoke-admin').one()
     Path('/config/user_profiles.json').write_text('{}')
+    app.jinja_env.auto_reload=True
 
     def serve() -> bool:
         """完整应用注册完成后监听隔离端口，供容器外浏览器按正常登录流程验证。"""

@@ -278,11 +278,6 @@
       {%endif%}
     {% endfor %}
     {% block flash %}{% endblock %}
-    {% if library_categories %}
-    <nav aria-label="资料分类" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 24px">
-      {% for item in library_categories %}<a class="btn {{ 'btn-primary' if request.view_args and request.view_args.get('category') == item.value else 'btn-default' }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if request.view_args and request.view_args.get('category') == item.value %}aria-current="page"{% endif %}>{{ item.title }}</a>{% endfor %}
-    </nav>
-    {% endif %}
     {% if g.current_theme == 1 %}
       <div id="loader" hidden="true">
         <center>
@@ -343,6 +338,11 @@
         </div>
         {% endif %}
         <div class="col-sm-10">
+          {% if library_categories %}
+          <nav aria-label="资料分类" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 0">
+            {% for item in library_categories %}<a class="btn {{ 'btn-primary' if request.view_args and request.view_args.get('category') == item.value else 'btn-default' }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if request.view_args and request.view_args.get('category') == item.value %}aria-current="page"{% endif %}>{{ item.title }}</a>{% endfor %}
+          </nav>
+          {% endif %}
           {% block body %}{% endblock %}
           {% if pagination and (pagination.has_next or pagination.has_prev) %}
             <div class="pagination">

@@ -11,6 +11,11 @@ async function main(){
   page.on('response',response=>{if(response.status()>=500)failures.push({url:response.url(),status:response.status()});});
   await page.goto(base+'/login');await page.locator('#username').fill('category-smoke-admin');await page.locator('#password').fill('fixture-password');
   await page.locator('button[name="submit"]').click();await page.waitForURL('**/libraries/books');
+  // 每轮只重置隔离账号的合成资料，使同一完整应用夹具可以重复验收。
+  const initial=await (await page.request.get(base+'/api/mobile/v1/libraries')).json(),headers={'X-CSRFToken':initial.csrf_token};
+  assert.equal((await page.request.put(base+'/api/mobile/v1/books/1/category',{headers,data:{category:'books'}})).status(),200);
+  assert.equal((await page.request.put(base+'/api/mobile/v1/libraries',{headers,data:{enabled:[]}})).status(),200);
+  await page.reload();
   await page.locator('#category-status').filter({hasText:'共 1 项资料'}).waitFor();
   await page.getByText('管理全平台分类开关',{exact:true}).click();
   for(const name of ['曲谱','漫画','文档'])await page.getByRole('checkbox',{name,exact:true}).check();
