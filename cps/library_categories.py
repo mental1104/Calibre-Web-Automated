@@ -181,7 +181,7 @@ def create_blueprint() -> Blueprint:
 
     def database() -> Path:
         """返回应用配置目录里的分类数据库，不使用正式 metadata.db。"""
-        return Path(ub.configpath) / 'library-categories-v1.sqlite'
+        return Path(ub.app_DB_path).parent / 'library-categories-v1.sqlite'
 
     def library() -> str:
         """以当前书库规范路径隔离不同 Calibre 库的分类。"""

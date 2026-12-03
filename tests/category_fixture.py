@@ -82,7 +82,7 @@ def make_environment(root: Path) -> CategoryEnvironment:
     session.commit()
     user=FixtureUser()
     package.config=types.SimpleNamespace(config_calibre_dir=str(root/'library'))
-    package.ub=types.SimpleNamespace(configpath=str(root))
+    package.ub=types.SimpleNamespace(app_DB_path=str(root/'app.db'))
     package.db=types.SimpleNamespace(Books=BookRow,Authors=AuthorRow)
     package.calibre_db=types.SimpleNamespace(session=session,common_filters=lambda:BookRow.id < 5,
         get_filtered_book=lambda identifier:session.query(BookRow).filter(BookRow.id==identifier,BookRow.id<5).first())
