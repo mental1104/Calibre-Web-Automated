@@ -25,6 +25,7 @@
       <link href="{{ url_for('static', filename='css/layout-refresh.css') }}" rel="stylesheet" media="screen">
     {% endif %}
     <link href="{{ url_for('static', filename='css/cwa.css') }}" rel="stylesheet" media="screen">
+    {% if library_categories %}<link href="{{ url_for('static', filename='css/library-sections.css') }}" rel="stylesheet">{% endif %}
     {% if current_user.is_authenticated and (current_user.role_admin() or current_user.role_edit()) %}
     <link href="{{ url_for('static', filename='css/duplicates-notifications.css') }}" rel="stylesheet" media="screen">
     {% endif %}
@@ -91,7 +92,7 @@
 
     </script>
   </head>
-  <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}{% if cwa_settings and cwa_settings.get('enable_mobile_blur') %} allow-mobile-blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{_('Back')}}">
+  <body class="{{ page }} {{ bodyClass }}{% if library_categories %} has-library-sections{% endif %}{% if g.current_theme == 1 %} blur{% endif %}{% if cwa_settings and cwa_settings.get('enable_mobile_blur') %} allow-mobile-blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{_('Back')}}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <!-- Static navbar -->
     <div class="navbar navbar-default navbar-static-top" role="navigation">
@@ -113,7 +114,7 @@
           <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}" method="GET">
             <div class="form-group input-group input-group-sm">
               <label for="query" class="sr-only">{{_('Search')}}</label>
-              <input type="text" class="form-control" id="query" name="query" placeholder="{{_('Search Library')}}" value="{{searchterm}}">
+              <input type="text" class="form-control" id="query" name="query" placeholder="{{ '搜索全部资料' if library_categories else _('Search Library') }}" value="{{searchterm}}">
               <span class="input-group-btn">
                 <button type="submit" id="query_submit" class="btn btn-default">{{_('Search')}}</button>
               </span>
@@ -183,6 +184,19 @@
       </div>
     </div>
     
+    {% if library_categories %}
+    {% set section_icons = {'books':'book','scores':'music','comics':'picture','documents':'file'} %}
+    <div class="library-sections-shell">
+      <nav class="library-sections" aria-label="资料分类" data-category-navigation data-config="{{ url_for('library_categories.configuration') }}">
+        {% for item in library_categories %}
+        <a class="library-section" data-category-link="{{ item.value }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if request.view_args and request.view_args.get('category') == item.value %}aria-current="page"{% endif %}>
+          <span class="glyphicon glyphicon-{{ section_icons[item.value] }} library-section-icon" aria-hidden="true"></span>
+          <span class="library-section-name">{{ item.title }}</span><span class="library-section-count" data-category-count="{{ item.value }}" aria-hidden="true">—</span>
+        </a>
+        {% endfor %}
+      </nav>
+    </div>
+    {% endif %}
     <div class="row-fluid text-center">
       <div id="message_library_refresh" style="display: none;" class="alert alert-info refresh-cwa">
         <p id="library_refresh_message"></p>
@@ -292,7 +306,7 @@
         <div class="col-sm-2">
           <nav class="navigation">
             <ul class="list-unstyled" id="scnd-nav" intent in-standard-append="nav.navigation" in-mobile-after="#main-nav" in-mobile-class="nav navbar-nav">
-              <li class="nav-head hidden-xs">{{_('Browse')}}</li>
+              <li class="nav-head hidden-xs">{{ '全库工具' if library_categories else _('Browse') }}</li>
               {% if current_user.is_authenticated %}
               <li id="nav_favorites" {% if page == 'favorites' %}class="active"{% endif %}><a href="{{ url_for('favorites.page') }}"><span class="glyphicon glyphicon-heart"></span> 我的收藏</a></li>
               {% endif %}
@@ -338,11 +352,6 @@
         </div>
         {% endif %}
         <div class="col-sm-10">
-          {% if library_categories %}
-          <nav aria-label="资料分类" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 0">
-            {% for item in library_categories %}<a class="btn {{ 'btn-primary' if request.view_args and request.view_args.get('category') == item.value else 'btn-default' }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if request.view_args and request.view_args.get('category') == item.value %}aria-current="page"{% endif %}>{{ item.title }}</a>{% endfor %}
-          </nav>
-          {% endif %}
           {% block body %}{% endblock %}
           {% if pagination and (pagination.has_next or pagination.has_prev) %}
             <div class="pagination">

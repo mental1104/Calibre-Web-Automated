@@ -32,6 +32,8 @@ def run() -> None:
         # 只允许重开已知的合成账号库，不能把其他配置库当作测试环境。
         ub.session.query(ub.User).filter(ub.User.name=='category-smoke-admin').one()
     Path('/config/user_profiles.json').write_text('{}')
+    # 本夹具只验收栏目；去重初始化提示在现网已确认，这里使用同样的已确认状态。
+    Path('/config/cwa_duplicate_index_setup_notice_1').touch()
     app.jinja_env.auto_reload=True
 
     def serve() -> bool:

@@ -1,62 +1,114 @@
-/* 四类资料共用服务端开关与归类；文本只作为数据插入 DOM。 */
+/* 服务端控制四类主栏目；原生链接支持返回，搜索请求取消后不覆盖较新的结果。 */
 (function(){
  'use strict';
- /** 请求同源 url，payload 存在时 PUT；失败显示可重试错误，不假定写入成功。 */
- async function api(url,payload){
-  const options={credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}};
+ /** 请求同源 url；payload 存在时 PUT，signal 用于取消过期搜索。 */
+ async function api(url,payload,signal){
+  const options={credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json'}};
   if(payload!==undefined){options.method='PUT';options.headers['Content-Type']='application/json';options.headers['X-CSRFToken']=document.querySelector('[name="csrf_token"]')?.value||'';options.body=JSON.stringify(payload);}
   const response=await fetch(url,options);
   if(response.redirected||response.status===401)throw new Error('登录已失效，请重新登录。');
-  if(!response.ok)throw new Error(response.status===403?'当前账号没有管理权限。':'分类操作失败，请刷新后重试。');
+  if(!response.ok)throw new Error(response.status===403?'当前账号没有管理权限。':'暂时无法连接书库，请重试。');
   return response.json();
+ }
+ const navigation=document.querySelector('[data-category-navigation]');
+ /** 将 capability 中的真实计数更新到顶部；不把加载失败当作零项资料。 */
+ function updateNavigation(capability){
+  for(const item of capability.categories){const count=navigation?.querySelector('[data-category-count="'+item.id+'"]');if(count)count.textContent=Number(item.count).toLocaleString();}
+  if(capability.csrf_token)for(const input of document.querySelectorAll('[name="csrf_token"]'))input.value=capability.csrf_token;
+  return capability;
+ }
+ /** 根据 category 标记当前主栏目；详情页也沿用资料的真实分类。 */
+ function selectNavigation(category){
+  for(const link of navigation?.querySelectorAll('[data-category-link]')||[]){if(link.dataset.categoryLink===category)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}
+ }
+ let configuration;
+ if(navigation){
+  const header=document.querySelector('body > .navbar'),shell=navigation.parentElement;
+  /** 测量真实工具栏与栏目栏，给两种主题和窄屏留出准确空间。 */
+  function measure(){document.body.style.setProperty('--sections-header-bottom',Math.max(0,header?.getBoundingClientRect().bottom||0)+'px');document.body.style.setProperty('--sections-height',shell.getBoundingClientRect().height+'px');}
+  const observer=new ResizeObserver(measure);if(header)observer.observe(header);observer.observe(shell);window.addEventListener('resize',measure);window.addEventListener('scroll',measure,{passive:true});measure();
+  navigation.addEventListener('keydown',event=>{
+   const links=[...navigation.querySelectorAll('a')],index=links.indexOf(document.activeElement);if(index<0)return;
+   const targets={ArrowRight:(index+1)%links.length,ArrowLeft:(index+links.length-1)%links.length,Home:0,End:links.length-1};
+   if(event.key in targets){event.preventDefault();links[targets[event.key]].focus();}
+  });
+  configuration=api(navigation.dataset.config).then(updateNavigation);configuration.catch(()=>{});
  }
  const root=document.querySelector('#category-library');
  if(root){
   const cards=document.querySelector('#category-books'),status=document.querySelector('#category-status'),more=document.querySelector('#category-more'),retry=document.querySelector('#category-retry'),query=document.querySelector('#category-query');
-  let offset=0,search='',busy=false;
-  /** 读取已分类且已过滤权限的下一页；reset 为真时重新搜索。 */
-  async function load(reset){
-   if(busy)return;if(reset){offset=0;search=query.value;cards.replaceChildren();}
-   busy=true;more.disabled=true;retry.hidden=true;status.textContent='正在加载…';
-   try{
-    const url=new URL(root.dataset.url,location.href);url.search=new URLSearchParams({offset,limit:30,search}).toString();const page=await api(url);
-    for(const book of page.rows){
-     const card=document.createElement('div');card.className='col-sm-3 col-lg-2 col-xs-6 book';
-     const link=document.createElement('a');link.href=root.dataset.bookBase.replace(/0$/,book.id);
-     const image=document.createElement('img');image.src=root.dataset.coverBase.replace(/0$/,book.id);image.alt='';image.style.cssText='max-width:100%;height:180px;object-fit:contain;margin-top:20px';
-     const title=document.createElement('h3');title.textContent=book.title;const author=document.createElement('p');author.textContent=book.authors;
-     const receipt=document.createElement('small');receipt.dataset.annotationBook=book.id;receipt.setAttribute('role','status');receipt.hidden=true;
-     link.append(image,title);card.append(link,author,receipt);cards.append(card);
-    }
-    offset+=page.rows.length;status.textContent=page.total?'共 '+page.total+' 项资料':(search?'没有匹配的资料':'此分类暂无资料，可在资料详情页调整类别。');more.hidden=offset>=page.total;
-   }catch(error){status.textContent=error.message;retry.hidden=false;}finally{busy=false;more.disabled=false;}
+  const clear=document.querySelector('#category-clear'),empty=document.querySelector('#category-empty'),errorBox=document.querySelector('#category-error'),errorText=document.querySelector('#category-error-text');
+  const category=root.dataset.category||location.pathname.split('/').pop(),title=root.dataset.categoryTitle||document.querySelector('h1')?.textContent||'资料';
+  let offset=0,search='',busy=false,controller,timer,generation=0,failedReset=true;
+  query.value=new URL(location.href).searchParams.get('q')||'';
+  /** 以文本节点生成 book 卡片；封面失败时使用栏目占位，不插入服务端 HTML。 */
+  function card(book){
+   const node=document.createElement('article');node.className='category-card';
+   const link=document.createElement('a');link.className='category-card-link';link.href=root.dataset.bookBase.replace(/0$/,book.id);
+   const cover=document.createElement('div');cover.className='category-card-cover';
+   const placeholder=document.createElement('span');placeholder.className='category-card-placeholder';placeholder.textContent=title;placeholder.setAttribute('aria-hidden','true');
+   const image=document.createElement('img');image.alt='';image.loading='lazy';image.decoding='async';image.src=root.dataset.coverBase.replace(/0$/,book.id);image.onerror=()=>image.remove();cover.append(placeholder,image);
+   const heading=document.createElement('h2');heading.className='category-card-title';heading.textContent=book.title;
+   const author=document.createElement('p');author.className='category-card-author';author.textContent=book.authors;
+   const receipt=document.createElement('small');receipt.dataset.annotationBook=book.id;receipt.setAttribute('role','status');receipt.hidden=true;
+   link.append(cover,heading,author);node.append(link,receipt);return node;
   }
-  document.querySelector('#category-search').onsubmit=event=>{event.preventDefault();void load(true);};more.onclick=()=>load(false);retry.onclick=()=>load(false);void load(true);
+  /** 渲染 page 对应的空状态；搜索无结果与栏目尚无资料分别提供下一步。 */
+  function showEmpty(page){
+   if(!empty)return;empty.hidden=page.total!==0;if(page.total)return;
+   document.querySelector('#category-empty-title').textContent=search?'没有匹配的资料':'还没有'+title;
+   document.querySelector('#category-empty-description').textContent=search?'换一个标题或作者试试，也可以清空搜索查看全部资料。':(category==='books'?'上传书籍后，就可以在这里开始阅读和整理。':'在资料详情页将类别改为“'+title+'”，即可在这里独立管理。');
+   document.querySelector('#category-empty-clear').hidden=!search;const library=document.querySelector('#category-empty-library');if(library)library.hidden=Boolean(search);
+  }
+  /** 读取一页资料；reset 取消旧请求，服务器确认成功前保留已有卡片。 */
+  async function load(reset){
+   clearTimeout(timer);if(!reset&&busy)return;if(reset){controller?.abort();generation++;}
+   const current=generation,requestedSearch=reset?query.value.trim():search,requestedOffset=reset?0:offset;
+   controller=new AbortController();busy=true;failedReset=reset;more.disabled=true;retry.hidden=true;if(errorBox)errorBox.hidden=true;
+   if(clear)clear.hidden=!query.value;root.setAttribute('aria-busy','true');status.textContent=requestedSearch?'正在搜索…':'正在加载…';
+   try{
+    const url=new URL(root.dataset.url,location.href);url.search=new URLSearchParams({offset:requestedOffset,limit:30,search:requestedSearch}).toString();
+    const page=await api(url,undefined,controller.signal);if(current!==generation)return;
+    if(reset){search=requestedSearch;offset=0;cards.replaceChildren();const address=new URL(location.href);if(search)address.searchParams.set('q',search);else address.searchParams.delete('q');history.replaceState(null,'',address);}
+    const fragment=document.createDocumentFragment();for(const book of page.rows)fragment.append(card(book));cards.append(fragment);offset+=page.rows.length;
+    status.textContent=page.total?(search?'共 '+page.totalNotFiltered+' 项资料 · 找到 '+page.total+' 项':'共 '+page.total+' 项资料'):(search?'没有匹配的资料':'此分类暂无资料');
+    more.hidden=offset>=page.total;showEmpty(page);
+   }catch(error){if(error.name==='AbortError'||current!==generation)return;status.textContent='加载未完成，已显示的资料已保留。';if(errorText)errorText.textContent=error.message;else status.textContent=error.message;if(errorBox)errorBox.hidden=false;retry.hidden=false;}
+   finally{if(current===generation){busy=false;root.setAttribute('aria-busy','false');more.disabled=false;}}
+  }
+  /** 清空搜索并回到当前栏目的第一页，同时保留输入焦点。 */
+  function resetSearch(){query.value='';query.focus();void load(true);}
+  document.querySelector('#category-search').onsubmit=event=>{event.preventDefault();void load(true);};more.onclick=()=>load(false);retry.onclick=()=>load(failedReset);
+  query.addEventListener('input',event=>{if(clear)clear.hidden=!query.value;clearTimeout(timer);controller?.abort();generation++;if(!event.isComposing)timer=setTimeout(()=>load(true),300);});
+  clear?.addEventListener('click',resetSearch);document.querySelector('#category-empty-clear')?.addEventListener('click',resetSearch);
+  document.addEventListener('keydown',event=>{const editing=event.target.closest('input,textarea,select,[contenteditable="true"]');if(event.key==='/'&&!editing&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();query.focus();}else if(event.key==='Escape'&&document.activeElement===query){event.preventDefault();resetSearch();}});
+  void load(true);
   const settings=document.querySelector('#category-settings');
   if(settings){
-   const notice=document.querySelector('#category-settings-status'),submit=settings.querySelector('button');submit.disabled=true;
-   api(root.dataset.config).then(value=>{for(const item of value.categories){const input=settings.elements.namedItem(item.id);if(input)input.checked=true;}submit.disabled=false;}).catch(error=>{notice.textContent=error.message;});
+   const panel=settings.closest('details'),toggle=document.querySelector('.category-settings-toggle'),notice=document.querySelector('#category-settings-status'),submit=settings.querySelector('button');submit.disabled=true;
+   if(toggle){toggle.onclick=()=>{panel.open=!panel.open;if(panel.open)panel.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});};panel.addEventListener('toggle',()=>toggle.setAttribute('aria-expanded',String(panel.open)));}
+   (configuration||api(root.dataset.config).then(updateNavigation)).then(value=>{for(const input of settings.querySelectorAll('input'))input.checked=value.categories.some(item=>item.id===input.name);submit.disabled=false;}).catch(error=>{notice.textContent=error.message;});
    settings.onsubmit=async event=>{
-    event.preventDefault();submit.disabled=true;
-    try{await api(root.dataset.config,{enabled:[...settings.querySelectorAll('input:checked')].map(input=>input.name)});location.href=location.pathname.replace(/\/[^/]+$/,'/books');}
-    catch(error){notice.textContent=error.message;}finally{submit.disabled=false;}
+    event.preventDefault();submit.disabled=true;notice.textContent='正在保存…';
+    try{const value=await api(root.dataset.config,{enabled:[...settings.querySelectorAll('input:checked')].map(input=>input.name)});if(value.categories.some(item=>item.id===category))location.reload();else location.href=location.pathname.replace(/\/[^/]+$/,'/books');}
+    catch(error){notice.textContent=error.message;submit.disabled=false;}
    };
   }
  }
- /** 为详情页的指定 book 加载共享归类选择器；保存后只展示服务器确认值。 */
+ /** 为详情页加载归类控件；确认后同步更新顶部栏目选中状态与资料计数。 */
  function initializeDetails(){for(const node of document.querySelectorAll('[data-category-book]')){
   if(node.dataset.initialized)continue;node.dataset.initialized='true';
   const select=node.querySelector('select'),status=node.querySelector('[role="status"]');let current;
   const url=node.dataset.categoryBook,config=node.dataset.categoryConfig;
-  Promise.all([api(config),api(url)]).then(([capability,state])=>{
-   current=state.category;
+  Promise.all([configuration||api(config),api(url)]).then(([capability,state])=>{
+   current=state.category;selectNavigation(current);
    for(const category of capability.categories){const option=document.createElement('option');option.value=category.id;option.textContent=category.title;select.append(option);}
    if(![...select.options].some(option=>option.value===current)){const option=document.createElement('option');option.value=current;option.textContent=({scores:'曲谱',comics:'漫画',documents:'文档'})[current]+'（已关闭）';select.append(option);}
    select.value=current;select.disabled=!state.can_edit;
   }).catch(error=>{status.textContent=error.message;});
   select.onchange=async()=>{
    const selected=select.value;select.disabled=true;status.textContent='正在保存…';
-   try{const saved=await api(url,{category:selected});current=saved.category;status.textContent='分类已保存，各端重新加载后生效。';}
+   try{const saved=await api(url,{category:selected});current=saved.category;selectNavigation(current);status.textContent='分类已保存，各端重新加载后生效。';void api(config).then(updateNavigation).catch(()=>{});}
    catch(error){status.textContent=error.message;}finally{select.value=current;select.disabled=false;}
   };
  }}
