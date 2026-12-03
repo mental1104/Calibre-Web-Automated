@@ -2,6 +2,8 @@ __license__ = 'GPL 3'
 __copyright__ = '2009, John Schember <john@nachtimwald.com>'
 __docformat__ = 'restructuredtext en'
 
+# 本 fork 修改于 2026-12-03：默认 PDF 重排引擎保留原始书签目录。
+
 import os
 
 from calibre.customize.conversion import InputFormatPlugin, OptionRecommendation

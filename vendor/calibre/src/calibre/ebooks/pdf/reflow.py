@@ -4,6 +4,8 @@ __license__   = 'GPL v3'
 __copyright__ = '2009, Kovid Goyal <kovid@kovidgoyal.net>'
 __docformat__ = 'restructuredtext en'
 
+# 本 fork 修改于 2026-12-03：保留书签页边界和空白目标页的锚点。
+
 import os
 import re
 import sys

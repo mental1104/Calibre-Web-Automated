@@ -1701,7 +1701,7 @@ def elided_text(text, font=None, width=300, pos='middle'):
     return str(text)
 
 
-# 服务端使用本仓库源码及冻结运行时中的预编译表单；只读挂载下不执行桌面 UI 重编译。
+# 本 fork 修改于 2026-12-03：服务端使用冻结运行时的表单，只读源码不执行桌面 UI 重编译。
 if is_running_from_develop and os.environ.get('CALIBRE_HEADLESS_SOURCE') != '1':
     from calibre.build_forms import build_forms
     build_forms(os.path.abspath(os.environ['CALIBRE_DEVELOP_FROM']), check_for_migration=True)

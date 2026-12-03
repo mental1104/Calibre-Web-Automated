@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2008, Kovid Goyal <kovid at kovidgoyal.net>
+# 本 fork 修改于 2026-12-03：保留小目录、层级并校验页面目标。
 
 import errno
 import os
