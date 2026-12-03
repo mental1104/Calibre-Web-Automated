@@ -9,6 +9,7 @@ private struct EPUBLocalHighlights: Codable {
     var base: [EPUBHighlight]=[]
     var mutation=UUID().uuidString
     var dirty=false
+    var pending: EPUBHighlightUpload? = nil
 }
 
 enum EPUBReadingMode:String,CaseIterable { case vertical,horizontal }
@@ -43,6 +44,10 @@ final class EPUBReadingModel: ObservableObject {
     private var local=EPUBLocalHighlights()
     private var opened=false
     private var syncing=false
+    private var annotationsReady=false
+    private var syncKey: String?
+    private var synchronization: Task<Void,Never>?
+    var didSynchronize: ((Any)->Void)?
     init(file: URL, context: PDFAnnotationContext, preferences:UserDefaults = .standard) {
         self.file=file;self.context=context;self.preferences=preferences
         mode=EPUBReadingMode(rawValue:preferences.string(forKey:"epub.readingMode") ?? "") ?? .vertical
@@ -52,6 +57,16 @@ final class EPUBReadingModel: ObservableObject {
     private var stateFile: URL { directory!.appendingPathComponent("highlights.json") }
     func prepare() async throws {
         guard !opened else { return }
+        try await prepareAnnotations()
+        let sync=ReadingProgressSync(context:context,format:"EPUB",version:version)
+        let fallback=position.map { ReadingLocator(cfi:$0) }
+        resumedPosition=await sync.start(fallback:fallback)?.cfi
+        progressSync=sync
+        opened=true
+    }
+    /// 只恢复批注文件和队列；后台补传不创建阅读进度或改变最近阅读位置。
+    func prepareAnnotations() async throws {
+        guard !annotationsReady else{return}
         let source=file
         version=try await Task.detached { try PDFHandwritingModel.hashFile(source) }.value
         let identity=context.server.absoluteString+"\n"+context.username+"\n"+context.book.uuid
@@ -62,47 +77,92 @@ final class EPUBReadingModel: ObservableObject {
             local=try JSONDecoder().decode(EPUBLocalHighlights.self,from:Data(contentsOf:stateFile))
             guard local.items.allSatisfy(\.isValid) else { throw EPUBHighlightError.invalidResponse }
         }
-        let sync=ReadingProgressSync(context:context,format:"EPUB",version:version)
-        let fallback=position.map { ReadingLocator(cfi:$0) }
-        resumedPosition=await sync.start(fallback:fallback)?.cfi
-        progressSync=sync
-        opened=true
+        annotationsReady=true
+        syncKey=AnnotationSyncCenter.shared.register(context:context,file:file,format:"EPUB",version:version) { [weak self] in
+            guard let self,self.context.client != nil else{return false};_=await self.synchronize();return true
+        }
     }
     private func persist() throws { try JSONEncoder().encode(local).write(to:stateFile,options:.atomic) }
     func value(pending: Bool=false) throws -> Any {
         var object=try JSONSerialization.jsonObject(with:JSONEncoder().encode(local)) as! [String:Any]
         object["pending"]=pending || local.dirty
         object["file_version"]=version
+        object["syncError"]=errorMessage
+        object["syncStatus"]=AnnotationSyncCenter.shared.state(context:context,format:"EPUB")?.message
         return object
     }
+    /// 原子保存 items 草稿后立即同步；已有未知结果的上传保持原请求编号。
     func save(_ items: [EPUBHighlight]) async throws -> Any {
         guard items.count <= 2000, items.allSatisfy(\.isValid), Set(items.map(\.id)).count==items.count else { throw EPUBHighlightError.invalidResponse }
         var next=local;next.items=items;next.dirty=true;next.mutation=UUID().uuidString
         try JSONEncoder().encode(next).write(to:stateFile,options:.atomic)
         local=next
+        AnnotationSyncCenter.shared.edited(syncKey)
         return await synchronize()
     }
+    /// 返回最新本地快照，并等待同一个串行上传任务；网络失败由持久队列恢复。
     func synchronize() async -> Any {
-        guard !syncing, let client=context.client else { return (try? value(pending:true)) ?? [:] }
+        if let synchronization { await synchronization.value;return (try? value()) ?? [:] }
+        guard context.client != nil,annotationsReady else{return (try? value(pending:true)) ?? [:]}
+        let task=Task { await self.performSync() }
+        synchronization=task;await task.value;synchronization=nil
+        let result=(try? value(pending:errorMessage != nil)) ?? [:];didSynchronize?(result);return result
+    }
+    /// 逐个确认不可变请求；确认期间的新编辑留在 local 中继续排队，不被旧响应覆盖。
+    private func performSync() async {
+        guard let client=context.client else{return}
         syncing=true;defer{syncing=false}
+        var token=AnnotationSyncCenter.shared.begin(syncKey)
         do {
             let metadata=try await client.epubHighlightDocument(bookID:context.book.id)
             guard metadata.book_uuid.lowercased()==context.book.uuid.lowercased(),metadata.file_version==version else { throw EPUBHighlightError.differentFile }
+            while true {
+                token=AnnotationSyncCenter.shared.begin(syncKey)
+                if local.pending == nil {
+                    let remote=try await client.epubHighlights(bookID:context.book.id,version:version)
+                    if local.dirty {
+                        local.items=try EPUBHighlight.merge(base:local.base,local:local.items,remote:remote.items)
+                        local.base=remote.items;local.revision=remote.revision
+                        local.pending=EPUBHighlightUpload(baseRevision:remote.revision,mutationID:local.mutation,items:local.items)
+                        try persist()
+                    } else { local.revision=remote.revision;local.items=remote.items;local.base=remote.items;break }
+                }
+                guard let pending=local.pending else{break}
+                let saved: EPUBHighlightSnapshot
+                do { saved=try await client.saveEPUBHighlights(bookID:context.book.id,version:version,upload:pending) }
+                catch PDFAnnotationError.conflict(_) {
+                    // 服务端明确拒绝后才重建请求；断网、超时仍保留原 pending。
+                    local.pending=nil;local.mutation=UUID().uuidString;try persist();continue
+                }
+                let unchanged=local.mutation == pending.mutation_id
+                local.pending=nil;local.revision=saved.revision;local.base=saved.items
+                if unchanged { local.items=saved.items;local.dirty=false }
+                try persist()
+                // 下一轮读取当前云端，兼容服务器对旧 mutation 返回历史确认的情况。
+            }
+            local.dirty=false;try persist();errorMessage=nil
+            AnnotationSyncCenter.shared.acknowledged(syncKey,token:token,pending:local.dirty)
+        } catch {
+            errorMessage=error.localizedDescription
+            let blocked:Bool
+            switch error {case EPUBHighlightError.conflict, EPUBHighlightError.differentFile:blocked=true;default:blocked=false}
+            AnnotationSyncCenter.shared.failed(syncKey,error:error.localizedDescription,conflict:blocked)
+        }
+    }
+    /// 退出阅读时申请有限后台时间补传；本地 JSON 已在每次编辑前持久化。
+    func finish() { AnnotationSyncCenter.shared.finish { _=await self.synchronize() } }
+
+    /// 显式解决批注冲突；useCloud 为真采用云端，否则基于最新 revision 重提本机内容。
+    func resolveHighlights(useCloud: Bool) async {
+        if let synchronization { await synchronization.value }
+        guard let client=context.client,let directory else{return}
+        do {
             let remote=try await client.epubHighlights(bookID:context.book.id,version:version)
-            if local.dirty {
-                if remote.revision != local.revision {
-                    let merged=try EPUBHighlight.merge(base:local.base,local:local.items,remote:remote.items)
-                    local.base=remote.items;local.revision=remote.revision;local.items=merged;local.mutation=UUID().uuidString
-                    try persist()
-                }
-                if local.items != remote.items {
-                    let saved=try await client.saveEPUBHighlights(bookID:context.book.id,version:version,upload:.init(baseRevision:local.revision,mutationID:local.mutation,items:local.items))
-                    local.revision=saved.revision;local.items=saved.items
-                }
-            } else { local.revision=remote.revision;local.items=remote.items }
-            local.base=local.items;local.dirty=false;try persist();errorMessage=nil
-            return try value()
-        } catch { errorMessage=error.localizedDescription;return (try? value(pending:true)) ?? [:] }
+            try JSONEncoder().encode(local).write(to:directory.appendingPathComponent("recovery-\(UUID().uuidString).json"),options:.atomic)
+            local.pending=nil;local.base=remote.items;local.revision=remote.revision
+            if useCloud { local.items=remote.items;local.dirty=false } else { local.dirty=true;local.mutation=UUID().uuidString }
+            try persist();_=await synchronize()
+        } catch { AnnotationSyncCenter.shared.failed(syncKey,error:error.localizedDescription) }
     }
     var position: String? { resumedPosition ?? directory.flatMap { try? String(contentsOf:$0.appendingPathComponent("position.txt"),encoding:.utf8) } }
     func savePosition(_ value: String, progress: Double? = nil) {
@@ -141,9 +201,20 @@ struct LibraryEPUBReader: View {
                         .background(Color(red:247/255,green:242/255,blue:232/255))
                 }
             }
-            .safeAreaInset(edge:.top) { if let sync=model.progressSync { ReadingSyncBanner(sync:sync) } }
-            .onDisappear { model.progressSync?.finish() }
-            .onChange(of:scenePhase) { _, phase in if phase != .active { model.progressSync?.finish() } else { Task { await model.progressSync?.flush() } } }
+            .safeAreaInset(edge:.top) {
+                VStack(spacing:6) {
+                    AnnotationSyncBadge(context:model.context,format:"EPUB")
+                    if AnnotationSyncCenter.shared.state(context:model.context,format:"EPUB")?.phase == .conflict {
+                        HStack {
+                            Button(L10n.text("Use cloud annotations")){Task{await model.resolveHighlights(useCloud:true)}}
+                            Button(L10n.text("Keep local annotations")){Task{await model.resolveHighlights(useCloud:false)}}
+                        }.font(.caption)
+                    }
+                    if let sync=model.progressSync { ReadingSyncBanner(sync:sync) }
+                }.padding(.vertical,4)
+            }
+            .onDisappear { model.progressSync?.finish();model.finish() }
+            .onChange(of:scenePhase) { _, phase in if phase != .active { model.progressSync?.finish();model.finish() } else { Task { _=await model.synchronize();await model.progressSync?.flush() } } }
             .navigationTitle(model.context.book.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
@@ -163,7 +234,7 @@ struct LibraryEPUBReader: View {
                             Button(L10n.text("Larger text")){model.paperFontSize=min(175,model.paperFontSize+10)}.disabled(model.paperFontSize>=175)
                         }label:{Label(L10n.text("Text size"),systemImage:"textformat.size")}.labelStyle(.iconOnly).disabled(!model.pagingReady || model.selecting)
                     }
-                    Button(L10n.text("Done")){model.progressSync?.finish();dismiss()}
+                    Button(L10n.text("Done")){model.progressSync?.finish();model.finish();dismiss()}
                 }
             }
             .toolbar(model.mode == .vertical || model.controlsVisible ? .visible:.hidden,for:.navigationBar)
@@ -194,6 +265,10 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
         let web=WKWebView(frame:.zero,configuration:config);web.isOpaque=false;web.accessibilityIdentifier="epubReader"
         let host=EPUBPageCurlHost(model:model,web:web);host.loadViewIfNeeded()
         context.coordinator.view=web;context.coordinator.host=host;web.navigationDelegate=context.coordinator
+        model.didSynchronize = { [weak web] value in
+            guard let data=try? JSONSerialization.data(withJSONObject:value) else{return}
+            web?.evaluateJavaScript("window.epubHighlights?.update(\(String(decoding:data,as:UTF8.self)))",completionHandler:nil)
+        }
         host.reloadEngine={ [weak web,weak model] in
             guard let web,let model else{return}
             let asset=model.mode == .horizontal ? EPUBReaderAssets.paper:EPUBReaderAssets.index

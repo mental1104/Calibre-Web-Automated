@@ -1,6 +1,9 @@
 import SwiftUI
 import CryptoKit
 import LibraryConnection
+import UIKit
+import PDFKit
+import Network
 
 @MainActor
 final class ReadingProgressSync: ObservableObject {
@@ -107,6 +110,164 @@ struct ReadingSyncBanner: View {
                     }.font(.caption)
                 } else { Button(L10n.text("Retry sync")) { Task { await sync.flush() } }.font(.caption).disabled(sync.syncing) }
             }.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(.thinMaterial)
+        }
+    }
+}
+
+/// 保存可恢复的批注作业与书籍回执；凭据只使用当前内存会话，不写入作业索引。
+@MainActor
+final class AnnotationSyncCenter: ObservableObject {
+    static let shared = AnnotationSyncCenter()
+    /// 一个文件版本的恢复线索；不包含密码、Cookie 或批注正文。
+    struct Job: Codable {
+        let book: LibraryBook
+        let server: URL
+        let username: String
+        let file: URL
+        let format: String
+        let version: String
+    }
+    /// 作业与已确认状态一同持久化，重启后不会把进行中的请求误报成功。
+    struct Record: Codable { let job: Job; var state: AnnotationSyncState }
+    @Published private(set) var records: [String: Record] = [:]
+    private var live: [String: () async -> Bool] = [:]
+    private weak var client: LibraryClient?
+    private var account: LibraryAccount?
+    private var running = false
+    private var scheduled: Task<Void, Never>?
+    private var leases: [UUID: UIBackgroundTaskIdentifier] = [:]
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "library.annotation-network")
+
+    /// 恢复索引并监听联网、回到前台；单例随进程存在，不延长阅读器对象生命周期。
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: "annotation-sync-records-v1"),
+           let saved = try? JSONDecoder().decode([String:Record].self, from:data) {
+            records = saved
+            for key in records.keys { records[key]?.state.restore() }
+        }
+        monitor.pathUpdateHandler = { [weak self] path in
+            if path.status == .satisfied { Task { @MainActor in await self?.retry() } }
+        }
+        monitor.start(queue:queue)
+        NotificationCenter.default.addObserver(forName:UIApplication.didBecomeActiveNotification,object:nil,queue:.main) { [weak self] _ in
+            Task { @MainActor in await self?.retry() }
+        }
+    }
+
+    /// 绑定当前登录 account 与 client；仅恢复同账号作业，不复用其他登录身份。
+    func connect(account: LibraryAccount, client: LibraryClient) {
+        self.account=account;self.client=client
+        Task { await retry() }
+    }
+
+    /// 注册 context、file、format、version 的恢复线索；retry 使用弱引用返回阅读器是否仍在内存。
+    func register(context: PDFAnnotationContext, file: URL, format: String, version: String,
+                  retry: @escaping () async -> Bool) -> String {
+        let key=ReadingProgressSync.recentKey(context)+"|"+format+"|"+version
+        // 同一原件重新下载后可能换路径；保留回执，同时更新恢复所需的本机文件位置。
+        records[key]=Record(job:Job(book:context.book,server:context.server,username:context.username,
+                                   file:file,format:format,version:version),state:records[key]?.state ?? AnnotationSyncState())
+        live[key]=retry;persist();return key
+    }
+
+    /// 原子编码整个小型索引到偏好存储；批注正文仍由对应模型单独落盘。
+    private func persist() {
+        if let data=try? JSONEncoder().encode(records) { UserDefaults.standard.set(data,forKey:"annotation-sync-records-v1") }
+    }
+
+    /// 标记 key 对应的已落盘编辑；已有冲突仍需显式处理。
+    func edited(_ key: String?) { guard let key else{return};records[key]?.state.edited();persist() }
+    /// 仅更新 key 的输入版本；尚未写入本机时不显示已保存。
+    func editing(_ key: String?) { guard let key else{return};records[key]?.state.editing();persist() }
+    /// 开始 key 的上传，返回草稿版本；未知作业返回零。
+    func begin(_ key: String?) -> UInt64 {
+        guard let key else{return 0};let token=records[key]?.state.begin() ?? 0;persist();return token
+    }
+    /// 以 token 核对确认；pending 表示模型中仍有新草稿，防止旧请求将其标记为成功。
+    func acknowledged(_ key: String?, token: UInt64, pending: Bool) {
+        guard let key else{return};records[key]?.state.acknowledged(token:token,hasPending:pending);persist()
+        if pending { schedule() }
+    }
+    /// 记录 key 的 error；conflict 为真时停止自动覆盖，其他失败进入前台重试。
+    func failed(_ key: String?, error: String, conflict: Bool = false) {
+        guard let key else{return};records[key]?.state.failed(error,conflict:conflict);persist()
+        if !conflict { schedule() }
+    }
+
+    /// 为结束阅读的 operation 申请有限后台时间；系统终止时依赖已落盘队列恢复。
+    func finish(_ operation: @escaping () async -> Void) {
+        let id=UUID()
+        let lease=UIApplication.shared.beginBackgroundTask(withName:"Annotation sync") { [weak self] in
+            Task { @MainActor in self?.endLease(id) }
+        }
+        leases[id]=lease
+        Task { await operation();endLease(id) }
+    }
+    /// 释放 id 的后台时间，过期回调与正常完成只会释放一次。
+    private func endLease(_ id: UUID) {
+        if let lease=leases.removeValue(forKey:id),lease != .invalid { UIApplication.shared.endBackgroundTask(lease) }
+    }
+    /// 网络失败后延迟重试；只在前台安排，避免后台无限驻留。
+    private func schedule() {
+        guard scheduled == nil, UIApplication.shared.applicationState == .active else{return}
+        scheduled=Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(15));try Task.checkCancellation() } catch{return}
+            self?.scheduled=nil;await self?.retry()
+        }
+    }
+
+    /// 恢复当前账号的未确认作业；阅读器释放后从原文件和本地批注重建短生命周期模型。
+    func retry() async {
+        guard !running, UIApplication.shared.applicationState == .active,let account,let client else{return}
+        running=true;defer{running=false}
+        let pending=records.filter { _,record in record.job.server == account.server && record.job.username == account.username && record.state.phase != .synced && record.state.phase != .conflict }
+        for (key,record) in pending {
+            if await live[key]?() == true { continue }
+            guard FileManager.default.fileExists(atPath:record.job.file.path) else {
+                failed(key,error:L10n.text("Local annotation file is unavailable."),conflict:true);continue
+            }
+            do {
+                let file=record.job.file
+                let version=try await Task.detached { try PDFHandwritingModel.hashFile(file) }.value
+                guard version == record.job.version else { failed(key,error:L10n.text("Annotation file version changed. Local copy kept."),conflict:true);continue }
+            } catch { failed(key,error:error.localizedDescription);continue }
+            let context=PDFAnnotationContext(book:record.job.book,server:account.server,username:account.username,client:client)
+            if record.job.format == "PDF",let document=PDFDocument(url:record.job.file) {
+                let model=PDFHandwritingModel(document:document,file:record.job.file,context:context)
+                await model.start()
+            } else if record.job.format == "EPUB" {
+                let model=EPUBReadingModel(file:record.job.file,context:context)
+                do { try await model.prepareAnnotations();_=await model.synchronize() }
+                catch { failed(key,error:error.localizedDescription) }
+            }
+        }
+    }
+
+    /// 汇总 context 这本书的状态；format 可限制为当前阅读格式，返回最高优先级的真实回执。
+    func state(context: PDFAnnotationContext, format: String? = nil) -> AnnotationSyncState? {
+        let values=records.values.filter { $0.job.server == context.server && $0.job.username == context.username && $0.job.book.uuid == context.book.uuid && (format == nil || $0.job.format == format) }.map(\.state)
+        let rank: [AnnotationSyncState.Phase:Int]=[.conflict:6,.failed:5,.saving:4,.pending:3,.syncing:2,.synced:1]
+        return values.sorted { (rank[$0.phase] ?? 0) > (rank[$1.phase] ?? 0) }.first
+    }
+}
+
+/// 阅读器与书籍卡片复用的状态标记；只有已确认回执才显示已同步和时间。
+struct AnnotationSyncBadge: View {
+    @ObservedObject private var center=AnnotationSyncCenter.shared
+    let context: PDFAnnotationContext
+    var format: String? = nil
+    /// 显示当前账号这本书的状态；失败可点按重试，冲突保留给阅读器的显式选择。
+    var body: some View {
+        if let state=center.state(context:context,format:format) {
+            Button { Task { await center.retry() } } label: {
+                HStack(spacing:5) {
+                    if state.phase == .syncing { ProgressView().controlSize(.mini) }
+                    else { Image(systemName:state.phase == .synced ? "checkmark.icloud":"icloud.and.arrow.up") }
+                    Text(state.message)
+                }.font(.caption).foregroundStyle(state.phase == .failed || state.phase == .conflict ? Color.orange:Color.secondary)
+            }.buttonStyle(.plain).accessibilityIdentifier("annotationSyncStatus")
+                .accessibilityHint(state.detail ?? "")
         }
     }
 }

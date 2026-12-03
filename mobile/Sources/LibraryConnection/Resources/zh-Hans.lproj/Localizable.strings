@@ -241,3 +241,15 @@
 "Browse" = "浏览";
 "Handwriting canvas" = "手写画布";
 "%lld strokes" = "%lld 条笔画";
+
+/* 批注自动同步状态与恢复。 */
+"Local annotation file is unavailable." = "本机批注对应的文件暂不可用。";
+"Annotation file version changed. Local copy kept." = "文件版本已改变，本机批注副本已保留。";
+"Use cloud annotations" = "使用云端批注";
+"Keep local annotations" = "保留本机批注";
+"Annotations saved locally · pending upload" = "批注已存本机，待上传";
+"Syncing annotations…" = "批注同步中…";
+"Annotation sync failed · tap to retry" = "批注同步失败，点击重试";
+"Annotation conflict · local copy kept" = "批注存在冲突，本机副本已保留";
+"Annotations synced" = "批注已同步";
+"Saving annotations locally…" = "正在保存本机批注…";

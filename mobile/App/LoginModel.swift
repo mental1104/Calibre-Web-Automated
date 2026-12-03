@@ -194,6 +194,9 @@ final class LoginModel: ObservableObject {
 
     /// 不记录任何凭据或响应正文；跨真实进程重启验证保存、恢复、断网保留和清除。
     private func runDeviceCheck() async {
+        if ProcessInfo.processInfo.arguments.contains("--ui-annotation-autosync-check") {
+            await AnnotationAutosyncDeviceCheck.run();return
+        }
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("--ui-library-fixture"), args.contains("--ui-remember-login") else { return }
         var checks: [String: Bool] = [:]

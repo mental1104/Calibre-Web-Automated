@@ -64,6 +64,7 @@
       <div class="meta">
         <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{entry.Books.title}}" class="title">{{entry.Books.title|shortentitle}}</p>
+          <small data-annotation-book="{{ entry.Books.id }}" role="status" hidden></small>
         </a>
         <p class="author">
           {% for author in entry.Books.authors %}

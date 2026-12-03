@@ -306,6 +306,7 @@ struct OfflineLibraryView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(record.book.title).font(.headline)
                             Text(record.book.authors).foregroundStyle(.secondary)
+                            if let context=model.handwritingContext(record) { AnnotationSyncBadge(context:context,format:record.format) }
                             Label(L10n.format("Available offline · %@", record.format), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                             if let file = model.file(record) {
                                 if ["PDF", "EPUB"].contains(record.format) {
@@ -408,7 +409,10 @@ struct LibraryPDFReader: View {
                                         if annotationContext != nil && handwriting.editing {
                                             drawingControls
                                         }
-                                        if annotationContext != nil && (handwriting.editing || handwriting.busy || handwriting.hasConflicts || handwriting.status != L10n.text("Handwriting synced with Web.")) {
+                                        if annotationContext != nil {
+                                            if let annotationContext { AnnotationSyncBadge(context:annotationContext,format:"PDF") }
+                                        }
+                                        if annotationContext != nil && (handwriting.hasConflicts || !handwriting.ready) {
                                             Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
                                         }
                                         if handwriting.hasConflicts { Button(L10n.text("Resolve handwriting conflict")) { resolveConflict = true } }
@@ -478,7 +482,7 @@ struct LibraryPDFReader: View {
                             .disabled(handwriting.editing)
                     } label: { Label(L10n.text("Reading settings"), systemImage: "slider.horizontal.3") }
                     .accessibilityIdentifier("pdfReadingSettings")
-                    Button(L10n.text("Done")) { reading.persist(); reading.progressSync?.finish(); handwriting.flush(); dismiss() }.accessibilityIdentifier("closePDFReader")
+                    Button(L10n.text("Done")) { reading.persist(); reading.progressSync?.finish(); handwriting.finish(); dismiss() }.accessibilityIdentifier("closePDFReader")
                 }
             }
             .toolbar(reading.controlsVisible ? .visible : .hidden, for: .navigationBar)
@@ -488,8 +492,8 @@ struct LibraryPDFReader: View {
                 navigation.prepare(reading)
                 await handwriting.start()
             }
-            .onDisappear { navigation.cancelSearch(); reading.persist(); reading.progressSync?.finish(); handwriting.flush() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { reading.persist(); reading.progressSync?.finish(); handwriting.flush() } else { Task { await reading.progressSync?.flush() } } }
+            .onDisappear { navigation.cancelSearch(); reading.persist(); reading.progressSync?.finish(); handwriting.finish() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { reading.persist(); reading.progressSync?.finish(); handwriting.finish() } else { Task { await handwriting.synchronize();await reading.progressSync?.flush() } } }
             .sheet(isPresented:$showNavigation) {
                 PDFNavigationPanel(model:navigation,reading:reading) {
                     handwriting.flush(); handwriting.editing = false; reading.controlsVisible = true

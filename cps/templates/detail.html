@@ -635,6 +635,7 @@
                         </div>
 
                         <h2 id="title">{{ entry.title }}</h2>
+                        <div data-annotation-book="{{ entry.id }}" role="status" hidden></div>
                         <p class="author">
                             {% for author in entry.ordered_authors %}
                                 <a href="{{ url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id ) }}">{{ author.name.replace('|',',') }}</a>

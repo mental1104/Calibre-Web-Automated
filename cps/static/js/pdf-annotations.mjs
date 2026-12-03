@@ -16,6 +16,7 @@ export function pageRect(rect, page, viewport, base) {
   return [x,y,Math.min(base.width,Math.max(...xs))-x,Math.min(base.height,Math.max(...ys))-y];
 }
 
+/** 挂载 script 指定书籍的批注 UI、持久队列及退出补传；无 PDF 应用时直接返回。 */
 async function start(script) {
   const app=globalThis.PDFViewerApplication;
   if (!app) return;
@@ -33,7 +34,26 @@ async function start(script) {
   const menu=document.createElement('div');menu.hidden=true;menu.setAttribute('role','menu');
   Object.assign(menu.style,{position:'fixed',zIndex:'10002',background:'#222',color:'white',padding:'8px',borderRadius:'6px',boxShadow:'0 2px 12px #0008'});document.body.append(menu);
   let visible=true,metadata=null,revisions=new Map(),webRevisions=new Map(),generation=0,busy=false;
-  const hashes=new WeakMap(), pending=new Map();
+  const hashes=new WeakMap(), pageSessions=new Map(), pageStatuses=new Map();
+  const syncAPI=globalThis.LibraryAnnotationSync;
+  /** 汇总全部页的同步状态，避免某一页成功掩盖另一页未上传；value 可省略。 */
+  function report(page, value) {
+    pageStatuses.set(page,value);
+    const severity={conflict:5,error:4,pending:3,syncing:2,loading:1,synced:0};
+    const aggregate=[...pageStatuses.values()].sort((a,b)=>severity[b.phase]-severity[a.phase])[0];
+    status.textContent=syncAPI.message(aggregate,zh);status.dataset.phase=aggregate.phase;
+  }
+  /** 返回 page 的账号及文件隔离会话；首次恢复本地队列并校验远端。 */
+  async function pageSession(page) {
+    if(!pageSessions.has(page)) {
+      const route={owner:script.dataset.owner,bookID:script.dataset.bookId,bookUUID:metadata.book_uuid,
+        version:metadata.file_version,format:'PDF',page,metadataRoot:root,url:`${prefix()}/web-pages/${page}`};
+      const session=syncAPI.open(route,{onStatus:value=>report(page,value),onChange:value=>{webRevisions.set(page,value.revision);render(page+1);}});
+      pageSessions.set(page,session);
+      await session.flush();
+    }
+    return pageSessions.get(page);
+  }
   const prefix=()=>`${root}/${metadata.file_version}`;
   const json=async(url,options={})=>{
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options,headers:{Accept:'application/json',...(options.headers||{})}});
@@ -43,6 +63,7 @@ async function start(script) {
     return response.json();
   };
   toggle.onclick=()=>{visible=!visible;toggle.textContent=visible?t('Hide annotations','隐藏批注'):t('Show annotations','显示批注');document.querySelectorAll('.library-handwriting').forEach(layer=>layer.hidden=!visible);};
+  /** 重绘 number 页的远端 SVG 和待传本地草稿，number 从一开始；不写入 PDF。 */
   function render(number) {
     if (!metadata) return;
     const page=app.pdfViewer.getPageView(number-1);
@@ -52,12 +73,26 @@ async function start(script) {
     if (Math.abs(base.width-geometry.width)>.1 || Math.abs(base.height-geometry.height)>.1) {status.textContent=t('Page geometry mismatch','页面尺寸不匹配');return;}
     const matrix=overlayMatrix(page.viewport.transform,base.transform);
     for (const [stream,map] of [['pages',revisions],['web-pages',webRevisions]]) {
+      if(stream==='web-pages' && pageSessions.get(number-1)?.state.dirty) continue;
       const revision=map.get(number-1);if (!revision) continue;
       const image=document.createElement('img');image.className='library-handwriting';image.alt='';image.setAttribute('aria-hidden','true');image.draggable=false;image.hidden=!visible;
       image.dataset.revision=revision;image.dataset.stream=stream;image.src=`${prefix()}/${stream}/${number-1}/svg?revision=${revision}`;
       Object.assign(image.style,{position:'absolute',top:'0',left:'0',width:`${geometry.width}px`,height:`${geometry.height}px`,transformOrigin:'0 0',transform:`matrix(${matrix.join(',')})`,pointerEvents:'none',zIndex:stream==='pages'?'3':'4'});page.div.append(image);
     }
+    const local=pageSessions.get(number-1);
+    if(local?.state.dirty) {
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.classList.add('library-handwriting');
+      svg.setAttribute('viewBox',`0 0 ${geometry.width} ${geometry.height}`);
+      Object.assign(svg.style,{position:'absolute',top:'0',left:'0',width:`${geometry.width}px`,height:`${geometry.height}px`,transformOrigin:'0 0',transform:`matrix(${matrix.join(',')})`,pointerEvents:'none',zIndex:'4'});
+      for(const item of local.state.items) for(const [x,y,w,h] of item.rects) {
+        const rectangle=document.createElementNS(svg.namespaceURI,'rect');
+        for(const [name,value] of Object.entries({x,y:item.kind==='underline'?y+h-2:y,width:item.kind==='note'?12:w,height:item.kind==='underline'?2:(item.kind==='note'?12:h),fill:item.kind==='note'?'#ff9800':'#ffdf00','fill-opacity':'.4'})) rectangle.setAttribute(name,String(value));
+        svg.append(rectangle);
+      }
+      svg.hidden=!visible;page.div.append(svg);
+    }
   }
+  /** 校验当前文件并刷新远端图层，同时恢复属于该文件的全部待传页面。 */
   async function reload() {
     const current=++generation;refresh.disabled=true;status.textContent=t('Loading…','加载中…');
     try {
@@ -68,26 +103,21 @@ async function start(script) {
       const [ink,web]=await Promise.all([json(`${root}/${next.file_version}/pages`),json(`${root}/${next.file_version}/web-pages`)]);
       if (current!==generation) return;
       metadata=next;revisions=new Map(ink.pages.map(item=>[item.page,item.revision]));webRevisions=new Map(web.pages.map(item=>[item.page,item.revision]));
+      const keyPrefix=['annotation-queue-v1',script.dataset.owner,metadata.book_uuid,metadata.file_version,'PDF',''].join('|');
+      for(let i=0;i<localStorage.length;i++) {
+        const key=localStorage.key(i);if(key?.startsWith(keyPrefix)) await pageSession(Number(key.slice(keyPrefix.length)));
+      }
       document.querySelectorAll('.library-handwriting').forEach(layer=>layer.remove());for(let n=1;n<=app.pdfViewer.pagesCount;n++) render(n);
-      status.textContent=t('Right-click a page to annotate','右键点击页面可新增批注');
+      if(!pageStatuses.size) status.textContent=t('Annotations loaded · right-click to annotate','批注已加载，可右键新增批注');
     } catch(error) {status.textContent=error.message;} finally {if(current===generation) refresh.disabled=false;}
   }
-  async function write(page,items,current) {
-    const payload={schema_version:1,base_revision:current.revision,mutation_id:crypto.randomUUID(),items};
-    pending.set(page,payload);return commit(page,payload);
-  }
-  async function commit(page,payload) {
-    const saved=await json(`${prefix()}/web-pages/${page}`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify(payload)});
-    pending.delete(page);webRevisions.set(page,saved.revision);render(page+1);status.textContent=t('Annotation saved','批注已保存');return saved;
-  }
+  /** 将 change 应用于 page 的当前草稿；先本机落盘，再上传，失败时保留可见草稿。 */
   async function edit(page,change) {
     if(busy) return;busy=true;menu.hidden=true;
     try {
-      // Retry an uncertain write with its original mutation before accepting another edit.
-      if(pending.has(page)) await commit(page,pending.get(page));
-      const current=await json(`${prefix()}/web-pages/${page}`);await write(page,change(current.items),current);
+      const session=await pageSession(page);session.change(change(session.state.items));render(page+1);
+      await session.flush();webRevisions.set(page,session.state.revision);render(page+1);
     } catch(error) {
-      if(error.status===409) pending.delete(page);
       status.textContent=error.message;
     } finally {busy=false;}
   }
@@ -96,7 +126,7 @@ async function start(script) {
     if(!metadata) return;
     const page=app.pdfViewer.currentPageNumber-1;
     try {
-      const current=await json(`${prefix()}/web-pages/${page}`);
+      const current=(await pageSession(page)).snapshot();
       const close=document.createElement('button');close.textContent=t('Close','关闭');close.onclick=()=>panel.hidden=true;panel.append(close);
       if(!current.items.length) {const empty=document.createElement('p');empty.textContent=t('No desktop annotations on this page','本页暂无电脑端批注');panel.append(empty);}
       for(const item of current.items) {
@@ -131,6 +161,14 @@ async function start(script) {
   document.addEventListener('pointerdown',event=>{if(!menu.contains(event.target)) menu.hidden=true;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape') {menu.hidden=true;panel.hidden=true;}});
   notes.onclick=showNotes;refresh.onclick=reload;
+  status.onclick=()=>{for(const session of pageSessions.values())void session.flush();};
+  for(const [label,useCloud] of [[t('Use cloud annotations','使用云端批注'),true],[t('Keep local annotations','保留本机批注'),false]]) {
+    const button=document.createElement('button');button.textContent=label;button.hidden=true;
+    button.onclick=async()=>{for(const session of pageSessions.values())if(session.state.conflict)await session.resolve(useCloud);};
+    control.append(button);
+    const show=()=>{button.hidden=![...pageSessions.values()].some(session=>session.state.conflict);};
+    window.addEventListener('annotationstatuschange',show);
+  }
   app.eventBus.on('pagerendered',({pageNumber})=>render(pageNumber));app.eventBus.on('pagesinit',reload);
   app.eventBus.on('rotationchanging',()=>{for(let n=1;n<=app.pdfViewer.pagesCount;n++) render(n);});window.addEventListener('focus',reload);
   if(app.pdfDocument) await reload();

@@ -31,7 +31,7 @@ public struct EPUBHighlightSnapshot: Codable, Sendable {
     public let file_version: String
     public let items: [EPUBHighlight]
 }
-public struct EPUBHighlightUpload: Encodable, Sendable {
+public struct EPUBHighlightUpload: Codable, Sendable {
     public let schema_version=1
     public let base_revision: Int
     public let mutation_id: String

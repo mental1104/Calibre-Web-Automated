@@ -253,6 +253,7 @@ private struct BookCard: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(book.title).font(.headline).foregroundStyle(.primary).lineLimit(3)
                 Text(book.authors).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                AnnotationSyncBadge(context:model.handwritingContext(book))
                 if let series = book.series, !series.isEmpty {
                     Text(series).font(.caption).foregroundStyle(LibraryStyle.accent).lineLimit(2)
                 }
@@ -492,6 +493,7 @@ struct BookDetailPane: View {
             Text(book.title).font(.system(isPhone ? .title2:.largeTitle, design: .serif).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detailTitle")
             Text(book.authors).font(.title3).foregroundStyle(.secondary)
+            AnnotationSyncBadge(context:model.handwritingContext(book))
             if let favorite = model.favorites[book.id] {
                 Button(L10n.text(favorite ? "Remove favorite" : "Add favorite"), systemImage: favorite ? "heart.fill" : "heart") {
                     Task { await model.toggleFavorite(book) }

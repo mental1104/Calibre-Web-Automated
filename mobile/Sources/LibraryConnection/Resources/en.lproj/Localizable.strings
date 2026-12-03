@@ -241,3 +241,15 @@
 "Browse" = "Browse";
 "Handwriting canvas" = "Handwriting canvas";
 "%lld strokes" = "%lld strokes";
+
+/* Annotation autosync status and recovery. */
+"Local annotation file is unavailable." = "Local annotation file is unavailable.";
+"Annotation file version changed. Local copy kept." = "Annotation file version changed. Local copy kept.";
+"Use cloud annotations" = "Use cloud annotations";
+"Keep local annotations" = "Keep local annotations";
+"Annotations saved locally · pending upload" = "Annotations saved locally · pending upload";
+"Syncing annotations…" = "Syncing annotations…";
+"Annotation sync failed · tap to retry" = "Annotation sync failed · tap to retry";
+"Annotation conflict · local copy kept" = "Annotation conflict · local copy kept";
+"Annotations synced" = "Annotations synced";
+"Saving annotations locally…" = "Saving annotations locally…";

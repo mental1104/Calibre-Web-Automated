@@ -5,7 +5,7 @@ import re
 import sqlite3
 from pathlib import Path
 from uuid import UUID
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from .annotation_store import AnnotationStore, RevisionConflict
 
 COLORS = ('yellow', 'green', 'blue', 'pink')
@@ -91,11 +91,14 @@ def build_blueprint(resolve, identity, database):
     @api.errorhandler(ValueError)
     def invalid(error): return jsonify(error=str(error)),400
     @api.get('/books/<int:book_id>/epub')
-    def metadata(book_id):
+    def metadata(book_id: int) -> Response | tuple[Response, int]:
+        """读取 book_id 的文件、账号身份与新令牌；返回私有 JSON 或授权错误，不写入批注。"""
         value,error=context(book_id)
         if error:return error
         owner,book,version=value
-        return jsonify(book_uuid=book,file_version=version)
+        from flask_wtf.csrf import generate_csrf
+        return jsonify(book_uuid=book,file_version=version,owner=owner,
+                       csrf_token=generate_csrf() if 'csrf' in current_app.extensions else None)
     @api.route('/books/<int:book_id>/epub/<version>/highlights',methods=['GET','PUT'])
     def highlights(book_id,version):
         value,error=context(book_id,version)

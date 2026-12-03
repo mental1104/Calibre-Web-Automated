@@ -4,7 +4,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from pypdf import PdfReader
 
 from .annotation_store import AnnotationStore, WebAnnotationStore, RevisionConflict
@@ -64,12 +64,15 @@ def build_blueprint(resolve_pdf, user_id, database_path):
         return jsonify(error=str(error)), 400
 
     @api.get('/books/<int:book_id>/pdf')
-    def document_info(book_id):
+    def document_info(book_id: int) -> Response | tuple[Response, int]:
+        """读取 book_id 的文件身份与当前账号；返回私有 JSON，供持久队列重放前校验。"""
         value, error = context(book_id)
         if error:
             return error
         owner, book, document = value
-        return jsonify(book_uuid=book, **document)
+        from flask_wtf.csrf import generate_csrf
+        return jsonify(book_uuid=book, owner=owner,
+                       csrf_token=generate_csrf() if 'csrf' in current_app.extensions else None, **document)
 
     @api.get('/books/<int:book_id>/pdf/<version>/pages')
     def index(book_id, version):

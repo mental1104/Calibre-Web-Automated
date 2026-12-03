@@ -371,6 +371,28 @@ final class LibraryClientTests: XCTestCase {
         catch { XCTAssertEqual(error as? LibraryReadError, .invalidResponse) }
     }
 
+    /// 长时间阅读导致令牌过期时，刷新账号元数据并使用完全相同的请求正文重试。
+    func testAnnotationCSRFRefreshKeepsMutationAndBody() async throws {
+        let connection=try client()
+        installSuccessfulForm(probe:"{\"total\":0,\"totalNotFiltered\":0,\"rows\":[]}")
+        _=try await connection.signIn(username:"reader",password:"fixture")
+        let version=String(repeating:"a",count:64)
+        var bodies:[Data]=[]
+        StubProtocol.handler={ request in
+            if request.httpMethod == "PUT" {
+                bodies.append(request.httpBody!)
+                if bodies.count == 1 { return .init(url:request.url!,status:400,body:"{}") }
+                XCTAssertEqual(request.value(forHTTPHeaderField:"X-CSRFToken"),"fresh-annotation-token")
+                return .init(url:request.url!,body:"{\"revision\":1,\"file_version\":\"\(version)\",\"items\":[]}")
+            }
+            XCTAssertEqual(request.url!.path,"/books/api/annotations/v1/books/1/epub")
+            return .init(url:request.url!,body:"{\"book_uuid\":\"book\",\"file_version\":\"\(version)\",\"csrf_token\":\"fresh-annotation-token\"}")
+        }
+        let saved=try await connection.saveEPUBHighlights(bookID:1,version:version,
+            upload:EPUBHighlightUpload(baseRevision:0,mutationID:UUID().uuidString,items:[]))
+        XCTAssertEqual(saved.revision,1);XCTAssertEqual(bodies.count,2);XCTAssertEqual(bodies[0],bodies[1])
+    }
+
     private func installSuccessfulForm(probe: String, type: String = "application/json") {
         StubProtocol.handler = { request in
             if request.httpMethod == "POST" {

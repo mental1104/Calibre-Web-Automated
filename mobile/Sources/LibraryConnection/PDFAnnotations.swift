@@ -26,7 +26,7 @@ public struct PDFAnnotationEnvelope: Codable, Sendable {
     public let drawing: Data
     public let svg: String
 }
-public struct PDFAnnotationUpload: Encodable, Sendable {
+public struct PDFAnnotationUpload: Codable, Sendable {
     public let schema_version = 1
     public let base_revision: Int
     public let mutation_id: String

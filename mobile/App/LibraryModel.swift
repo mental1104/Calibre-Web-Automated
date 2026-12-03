@@ -118,6 +118,7 @@ final class LibraryModel: ObservableObject {
     init(client: LibraryClient, account: LibraryAccount, offline: OfflineLibraryModel, onExpired: @escaping () -> Void) {
         self.client = client
         self.annotationAccount = account
+        AnnotationSyncCenter.shared.connect(account:account,client:client)
         self.onExpired = onExpired
         self.offline = offline
         downloadStore = OfflineLibraryModel.store(for: account)

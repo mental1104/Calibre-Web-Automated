@@ -28,13 +28,18 @@ final class LibraryUITestProtocol: URLProtocol {
             let epub=parts.contains("epub"),version=Self.digest(format:epub ? "EPUB":"PDF")
             let geometry:[String:Any]=["width":612,"height":792,"crop_box":[0,0,612,792],"rotation":0,"coordinate_system":"crop-top-left-unrotated-v1"]
             var result:[String:Any]
+            var replayResult:[String:Any]?
             Self.favoriteLock.lock();defer { Self.favoriteLock.unlock() }
+            if Self.annotationsOffline { client?.urlProtocol(self,didFailWithError:URLError(.notConnectedToInternet));return }
             if parts.last == "epub" { result=["book_uuid":uuid,"file_version":version] }
             else if epub {
                 if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
-                    Self.epubHighlights=["revision":(Self.epubHighlights?["revision"] as? Int ?? 0)+1,"file_version":version,"items":body["items"]!]
+                    let mutation=body["mutation_id"] as! String
+                    Self.annotationMutations.append(mutation)
+                    if let replay=Self.annotationReplays[mutation] { replayResult=replay }
+                    else { Self.epubHighlights=["revision":(Self.epubHighlights?["revision"] as? Int ?? 0)+1,"file_version":version,"items":body["items"]!];Self.annotationReplays[mutation]=Self.epubHighlights }
                 }
-                result=Self.epubHighlights ?? ["revision":0,"file_version":version,"items":[]]
+                result=replayResult ?? Self.epubHighlights ?? ["revision":0,"file_version":version,"items":[]]
             } else if parts.last == "pdf" {
                 let count=ProcessInfo.processInfo.arguments.contains("--ui-multipage-pdf") ? 3:1
                 result=["book_uuid":uuid,"file_version":version,"page_count":count,"pages":Array(repeating:geometry,count:count)]
@@ -44,10 +49,14 @@ final class LibraryUITestProtocol: URLProtocol {
             else {
                 let page=Int(parts.last!) ?? 0,key=String(page)
                 if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
-                    Self.annotationPages[key]=["schema_version":1,"revision":(Self.annotationPages[key]?["revision"] as? Int ?? 0)+1,"file_version":version,"page":page,"geometry":geometry,"drawing":body["drawing"]!,"svg":body["svg"]!]
+                    let mutation=body["mutation_id"] as! String
+                    Self.annotationMutations.append(mutation)
+                    if let replay=Self.annotationReplays[mutation] { replayResult=replay }
+                    else { Self.annotationPages[key]=["schema_version":1,"revision":(Self.annotationPages[key]?["revision"] as? Int ?? 0)+1,"file_version":version,"page":page,"geometry":geometry,"drawing":body["drawing"]!,"svg":body["svg"]!];Self.annotationReplays[mutation]=Self.annotationPages[key] }
                 }
-                result=Self.annotationPages[key] ?? ["schema_version":1,"revision":0,"file_version":version,"page":page,"geometry":geometry,"drawing":"","svg":""]
+                result=replayResult ?? Self.annotationPages[key] ?? ["schema_version":1,"revision":0,"file_version":version,"page":page,"geometry":geometry,"drawing":"","svg":""]
             }
+            if request.httpMethod == "PUT", Self.loseAnnotationAck { Self.loseAnnotationAck=false;client?.urlProtocol(self,didFailWithError:URLError(.networkConnectionLost));return }
             deliver(url:url,data:try! JSONSerialization.data(withJSONObject:result),type:"application/json",status:200);return
         }
         if path == "/api/mobile/v1/conversions",ProcessInfo.processInfo.arguments.contains("--ui-phone-fixture") {
@@ -262,6 +271,18 @@ final class LibraryUITestProtocol: URLProtocol {
         return SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
     }
     private static var annotationPages: [String:[String:Any]] = [:]
+    private static var annotationsOffline=false
+    private static var loseAnnotationAck=false
+    private static var annotationReplays:[String:[String:Any]] = [:]
+    private static var annotationMutations:[String] = []
+    /// 为当前隔离验收设置离线和丢确认故障；offline、loseAck 都只作用于批注 HTTP。
+    static func annotationNetwork(offline:Bool,loseAck:Bool=false) {
+        favoriteLock.lock();defer{favoriteLock.unlock()};annotationsOffline=offline;loseAnnotationAck=loseAck
+    }
+    /// 返回验收期间实际提交的 mutation 顺序，以核对重试是否保留原编号。
+    static func submittedAnnotationMutations() -> [String] {
+        favoriteLock.lock();defer{favoriteLock.unlock()};return annotationMutations
+    }
     private static var epubHighlights: [String:Any]?
     private static let favoriteLock = NSLock()
     private static var favoriteStates: [Int: Bool] = [:]

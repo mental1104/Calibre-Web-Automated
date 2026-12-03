@@ -473,5 +473,9 @@
     </script>
     <script src="{{ url_for('static', filename='js/duplicate-notifier.js') }}"></script>
     {% endif %}
+    {% if current_user.is_authenticated %}
+    <script src="{{ url_for('static', filename='js/annotation-sync.js') }}"></script>
+    <script defer data-annotation-status data-owner="{{ current_user.id }}" src="{{ url_for('static', filename='js/annotation-status.js') }}"></script>
+    {% endif %}
   </body>
 </html>

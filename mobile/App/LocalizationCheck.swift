@@ -40,7 +40,7 @@ enum LocalizationDeviceCheck {
             await reading.prepare(file:file,context:context,pageCount:document.pageCount)
             let handwriting = PDFHandwritingModel(document:document,file:file,context:context)
             await handwriting.start()
-            checks["localization.handwritingStatus"] = handwriting.status == L10n.text("Saved on this iPad. Tap Sync to update Web.")
+            checks["localization.handwritingStatus"] = handwriting.status == L10n.text("Annotations saved locally · pending upload")
             let reader = UIHostingController(rootView:LibraryPDFReader(file:file,title:context.book.title,annotationContext:context,annotationModel:handwriting,readingController:reading))
             reader.modalPresentationStyle = .fullScreen; reader.overrideUserInterfaceStyle = .dark
             parent.present(reader,animated:false); presented = reader; await settle()

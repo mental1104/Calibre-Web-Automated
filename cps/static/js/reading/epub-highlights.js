@@ -21,7 +21,7 @@
     const listButton=button(t('Highlights','高亮列表'),()=>{panel.hidden=!panel.hidden;showList();});
     const syncButton=button(t('Sync','同步'),async()=>{
       if(busy)return;setBusy(true);
-      try{state=await (refresh?refresh():load());paint();showList();status.textContent=state.pending?(state.syncError||t('Saved offline. Sync is pending.','已保存在本机，等待同步。')):t('Highlights synced','高亮已同步');}
+      try{state=await (refresh?refresh():load());paint();showList();status.textContent=state.syncStatus||(state.pending?(state.syncError||t('Saved offline. Sync is pending.','已保存在本机，等待同步。')):t('Highlights synced','高亮已同步'));}
       catch(error){status.textContent=error.message;}finally{setBusy(false);}
     });
     bar.append(row,panel,status);document.body.append(bar);
@@ -46,7 +46,7 @@
     }
     async function commit(items){
       if(busy)return;setBusy(true);status.textContent=t('Saving…','保存中…');
-      try{state=await save(items,state);paint();showList();status.textContent=state.pending?(state.syncError||t('Saved offline. Sync is pending.','已保存在本机，等待同步。')):t('Highlight saved','高亮已保存');}
+      try{state=await save(items,state);paint();showList();status.textContent=state.syncStatus||(state.pending?(state.syncError||t('Saved offline. Sync is pending.','已保存在本机，等待同步。')):t('Highlight saved','高亮已保存'));}
       catch(error){status.textContent=error.message;}finally{setBusy(false);}
     }
     async function add(color){
@@ -66,8 +66,10 @@
         if(contents.window.getSelection()?.isCollapsed){selected=null;setBusy(busy);}
       });
     });
-    const ready=load().then(value=>{state=value;paint();showList();status.textContent=state.pending?(state.syncError||t('Saved offline. Sync is pending.','已保存在本机，等待同步。')):t('Long-press text to highlight','长按选中文字即可高亮');return state;}).catch(error=>{status.textContent=error.message;throw error;});
-    return {ready,getState:()=>state,paint};
+    const ready=load().then(value=>{state=value;paint();showList();status.textContent=state.syncStatus||(state.pending?(state.syncError||t('Saved offline. Sync is pending.','已保存在本机，等待同步。')):t('Long-press text to highlight','长按选中文字即可高亮'));return state;}).catch(error=>{status.textContent=error.message;throw error;});
+    /** 采用后台同步返回的 value 更新图层和可见状态，不能只更新内存而留下旧提示。 */
+    function update(value) { state=value;paint();showList();status.textContent=value.syncStatus||(value.pending?t('Saved offline. Sync is pending.','已保存在本机，等待同步。'):t('Highlights synced','高亮已同步')); }
+    return {ready,getState:()=>state,paint,update};
   }
   global.LibraryEPUBHighlights={attach};
 })(window);

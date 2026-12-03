@@ -62,7 +62,8 @@ See https://github.com/adobe-type-tools/cmap-resources
             data-owner="{{ current_user.id }}" data-csrf="{{ csrf_token() }}"
             src="{{ url_for('static', filename='js/reading-reader.js') }}"></script>
     {% endif %}
-    <script type="module" data-annotation-reader
+    <script src="{{ url_for('static', filename='js/annotation-sync.js') }}"></script>
+    <script type="module" data-annotation-reader data-owner="{{ current_user.id }}" data-book-id="{{ pdffile }}"
             data-api-root="{{ url_for('pdf_annotations.document_info', book_id=pdffile) }}"
             data-csrf="{{ csrf_token() }}"
             src="{{ url_for('static', filename='js/pdf-annotations.mjs') }}"></script>

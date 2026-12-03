@@ -409,7 +409,9 @@ public final class LibraryClient {
               value.items.allSatisfy({ ["note","highlight","underline"].contains($0.kind) && $0.rects.allSatisfy({ $0.count == 4 && $0.allSatisfy(\.isFinite) }) }) else { throw PDFAnnotationError.invalidResponse }
         return value
     }
-    private func annotationRequest(path: String, body: Data? = nil, timeout: TimeInterval = 60) async throws -> Data {
+    /// 调用 path 批注端点；body 为不可变上传，timeout 为秒，refreshed 防止令牌刷新无限重试。
+    /// 返回经过身份和 JSON 类型验证的数据；401、冲突或格式错误抛出明确异常。
+    private func annotationRequest(path: String, body: Data? = nil, timeout: TimeInterval = 60, refreshed: Bool = false) async throws -> Data {
         var request = URLRequest(url: server.appendingPathComponent("api/annotations/v1/" + path))
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -423,6 +425,13 @@ public final class LibraryClient {
         let (data, raw) = try await session.data(for: request)
         guard let response = raw as? HTTPURLResponse else { throw PDFAnnotationError.invalidResponse }
         if response.statusCode == 401 || response.url?.path == server.appendingPathComponent("login").path { throw LibraryReadError.sessionExpired }
+        if response.statusCode == 400, body != nil, !refreshed {
+            let parts=path.split(separator:"/")
+            if parts.count >= 3, parts[0] == "books", ["pdf","epub"].contains(String(parts[2])) {
+                _=try await annotationRequest(path:parts.prefix(3).joined(separator:"/"),timeout:timeout)
+                return try await annotationRequest(path:path,body:body,timeout:timeout,refreshed:true)
+            }
+        }
         if response.statusCode == 409 {
             struct Failure: Decodable { let error: String; let revision: Int? }
             let error = try JSONDecoder().decode(Failure.self, from: data)
@@ -432,6 +441,8 @@ public final class LibraryClient {
         }
         guard response.statusCode == 200, response.url?.path == request.url?.path,
               response.mimeType == "application/json" else { throw PDFAnnotationError.invalidResponse }
+        struct Token: Decodable { let csrf_token:String? }
+        if let token=(try? JSONDecoder().decode(Token.self,from:data))?.csrf_token,!token.isEmpty { annotationCSRF=token }
         return data
     }
 
