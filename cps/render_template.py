@@ -15,6 +15,7 @@ from sqlalchemy.sql.expression import or_
 
 from . import config, constants, logger, ub
 from .ub import User
+from .library_domains import current_domain
 
 # CWA specific imports
 from datetime import datetime
@@ -139,7 +140,14 @@ def get_sidebar_config(kwargs=None):
              "visibility": constants.SIDEBAR_DUPLICATES, 'public': (not current_user.is_anonymous), "page": "duplicates",
              "show_text": _('Show Duplicate Books'), "config_show": content})
     g.shelves_access = ub.session.query(ub.Shelf).filter(
-        or_(ub.Shelf.is_public == 1, ub.Shelf.user_id == current_user.id)).order_by(ub.Shelf.name).all()
+        or_(ub.Shelf.is_public == 1, ub.Shelf.user_id == current_user.id),
+        ub.Shelf.library_domain == current_domain().value).order_by(ub.Shelf.name).all()
+    # 历史书架可能保留已经移往其他域的关联；侧栏计数只反映当前域内可见书目。
+    from . import calibre_db, db
+    for shelf in g.shelves_access:
+        identifiers=[item.book_id for item in shelf.books.all()]
+        shelf.book_count=calibre_db.session.query(db.Books).filter(
+            db.Books.id.in_(identifiers),calibre_db.common_filters()).count()
 
     return sidebar, simple
 

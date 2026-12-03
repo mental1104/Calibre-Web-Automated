@@ -107,7 +107,8 @@ def create_blueprint() -> Blueprint:
     @api.app_context_processor
     def available() -> dict[str,bool]:
         """只向具有浏览权限的登录账号提供卡片管理入口。"""
-        return {'book_management_available':bool(current_user.is_authenticated and current_user.role_viewer())}
+        return {'book_management_available':bool(current_user.is_authenticated and current_user.role_viewer()),
+                'book_management_read_state':not config.config_read_column or editable()}
 
     @api.before_request
     def authenticated() -> tuple[Response,int] | None:
@@ -125,7 +126,8 @@ def create_blueprint() -> Blueprint:
     @api.get('')
     def capabilities() -> Response:
         """返回当前可用动作、可编辑普通书架及启用类别，提供新 CSRF 令牌。"""
-        shelves=ub.session.query(ub.Shelf).filter(or_((ub.Shelf.is_public==0) & (ub.Shelf.user_id==int(current_user.id)),
+        from .library_domains import current_domain
+        shelves=ub.session.query(ub.Shelf).filter(ub.Shelf.library_domain==current_domain().value).filter(or_((ub.Shelf.is_public==0) & (ub.Shelf.user_id==int(current_user.id)),
             (ub.Shelf.is_public==1) & bool(current_user.role_edit_shelfs()))).order_by(ub.Shelf.name,ub.Shelf.id).all()
         return jsonify(can_edit=editable(),can_delete=bool(current_user.role_delete_books()),
             can_download=bool(current_user.role_download()),can_read_state=not config.config_read_column or editable(),
@@ -166,6 +168,8 @@ def create_blueprint() -> Blueprint:
             FavoriteStore(directory()/'favorites-v1.sqlite').set(current_user.id,library(),str(target.uuid),action==BookAction.FAVORITE)
         elif action==BookAction.CATEGORY:
             CategoryStore(directory()/'library-categories-v1.sqlite').assign(library(),str(target.uuid),Category(operation.category))
+            from .library_domains import invalidate_shelves
+            invalidate_shelves(target.id)
         elif action in (BookAction.READ,BookAction.UNREAD):
             # 原 helper 新建记录时默认已读；先建未读基线，使首次设为未读也正确且可重试。
             if not config.config_read_column and ub.session.query(ub.ReadBook).filter_by(user_id=current_user.id,book_id=target.id).first() is None:
@@ -220,7 +224,8 @@ def create_blueprint() -> Blueprint:
                 return jsonify(error='category_disabled'),409
         if action in (BookAction.SHELF_ADD,BookAction.SHELF_REMOVE):
             shelf=ub.session.query(ub.Shelf).filter(ub.Shelf.id==operation.shelf_id).first()
-            if shelf is None or not check_shelf_edit_permissions(shelf):
+            from .library_domains import current_domain
+            if shelf is None or shelf.library_domain != current_domain().value or not check_shelf_edit_permissions(shelf):
                 return jsonify(error='shelf_permission_required'),403
         for target in operation.books:
             book=calibre_db.get_filtered_book(target.id,allow_show_archived=True)

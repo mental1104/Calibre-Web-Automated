@@ -6,6 +6,7 @@
   <head>
     <title>{{instance}} | {{title|safe}}</title>
     <meta charset="utf-8">
+    <meta name="library-domain" content="{{ active_library.value if active_library else 'books' }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
     <meta name="mobile-web-app-capable" content="yes">
@@ -113,9 +114,10 @@
         {% endif %}
         {% if current_user.is_authenticated or g.allow_anonymous %}
           <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}" method="GET">
+            <input type="hidden" name="library" value="{{ active_library.value }}">
             <div class="form-group input-group input-group-sm">
               <label for="query" class="sr-only">{{_('Search')}}</label>
-              <input type="text" class="form-control" id="query" name="query" placeholder="{{ '搜索全部资料' if library_categories else _('Search Library') }}" value="{{searchterm}}">
+              <input type="text" class="form-control" id="query" name="query" placeholder="搜索{{ active_library.title }}" value="{{searchterm}}">
               <span class="input-group-btn">
                 <button type="submit" id="query_submit" class="btn btn-default">{{_('Search')}}</button>
               </span>
@@ -190,7 +192,7 @@
     <div class="library-sections-shell">
       <nav class="library-sections" aria-label="资料分类" data-category-navigation data-config="{{ url_for('library_categories.configuration') }}">
         {% for item in library_categories %}
-        <a class="library-section" data-category-link="{{ item.value }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if request.view_args and request.view_args.get('category') == item.value %}aria-current="page"{% endif %}>
+        <a class="library-section" data-category-link="{{ item.value }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if active_library == item %}aria-current="page"{% endif %}>
           <span class="glyphicon glyphicon-{{ section_icons[item.value] }} library-section-icon" aria-hidden="true"></span>
           <span class="library-section-name">{{ item.title }}</span><span class="library-section-count" data-category-count="{{ item.value }}" aria-hidden="true">—</span>
         </a>
@@ -327,9 +329,9 @@
                 {% endif %}
               {% endfor %}
               {% if current_user.is_authenticated or g.allow_anonymous %}
-                <li class="nav-head hidden-xs public-shelves">{{_('Shelves')}}</li>
+                <li class="nav-head hidden-xs public-shelves">{{ active_library.title }} · {{_('Shelves')}}</li>
                 {% for shelf in g.shelves_access %}
-                  {% set book_count = shelf.books.count() %}
+                  {% set book_count = shelf.book_count %}
                   <li><a href="{{url_for('shelf.show_shelf', shelf_id=shelf.id)}}" title="{{shelf.name}} ({{book_count}})"><span class="glyphicon glyphicon-list shelf"></span> {{shelf.name|shortentitle(40)}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %} <span style="font-size: 80%; color: #888;">({{book_count}})</span></a></li>
                 {% endfor %}
               {% if not current_user.is_anonymous %}
@@ -337,7 +339,7 @@
               {% endif %}
               {% endif %}
               {% if current_user.is_authenticated and magic_shelf_routes.render %}
-                <li class="nav-head hidden-xs" style="margin-top: 1rem;">{{_('Magic Shelves ✨')}}</li>
+                <li class="nav-head hidden-xs" style="margin-top: 1rem;">{{ active_library.title }} · {{_('Magic Shelves ✨')}}</li>
                   {% for shelf in g.magic_shelves_access %}
                     <li><a href="{{url_for('web.render_magic_shelf', shelf_id=shelf.id)}}" title="{{shelf.name}} ({{shelf.book_count}})"><span style="font-size: 14px;">{{shelf.icon}}</span> {{shelf.name|shortentitle(40)}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %} <span style="font-size: 80%; color: #888;">({{shelf.book_count}})</span></a></li>
                   {% endfor %}
@@ -492,7 +494,17 @@
     <script src="{{ url_for('static', filename='js/annotation-sync.js') }}"></script>
     <script defer data-annotation-status data-owner="{{ current_user.id }}" src="{{ url_for('static', filename='js/annotation-status.js') }}"></script>
     {% if library_categories %}<script defer src="{{ url_for('static', filename='js/library-categories.js') }}"></script>{% endif %}
-    {% if book_management_available %}<script defer data-book-management data-api="{{ url_for('book_management.capabilities') }}" src="{{ url_for('static', filename='js/book-management.js') }}"></script>{% endif %}
+    {% if book_management_available %}
+    <script type="application/json" id="book-management-initial">{
+      "can_edit": {{ (current_user.role_edit() or current_user.role_admin())|tojson }},
+      "can_delete": {{ current_user.role_delete_books()|tojson }},
+      "can_download": {{ current_user.role_download()|tojson }},
+      "can_read_state": {{ book_management_read_state|tojson }},
+      "categories": [{% for section in library_categories %}{"id": {{ section.value|tojson }}, "title": {{ section.title|tojson }}}{% if not loop.last %},{% endif %}{% endfor %}],
+      "shelves": [{% set writable = namespace(comma=false) %}{% for shelf in g.shelves_access %}{% if (shelf.is_public == 0 and shelf.user_id == current_user.id) or (shelf.is_public == 1 and current_user.role_edit_shelfs()) %}{% if writable.comma %},{% endif %}{"id": {{ shelf.id|tojson }}, "title": {{ shelf.name|tojson }}}{% set writable.comma=true %}{% endif %}{% endfor %}]
+    }</script>
+    <script defer data-book-management data-api="{{ url_for('book_management.capabilities') }}" data-book-base="{{ url_for('web.show_book', book_id=0) }}" data-edit-base="{{ url_for('edit-book.show_edit_book', book_id=0) }}" data-library="{{ active_library.value }}" src="{{ url_for('static', filename='js/book-management.js') }}"></script>
+    {% endif %}
     {% endif %}
   </body>
 </html>

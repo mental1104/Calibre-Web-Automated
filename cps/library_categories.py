@@ -92,8 +92,9 @@ class CategoryStore:
 
 def build_blueprint(access: Callable[[], CategoryAccess], resolve: Callable[[int], str | None],
                     listing: Callable[[Category, str, int, int], CategoryPage],
-                    database: Callable[[], Path], library: Callable[[], str]) -> Blueprint:
-    """构造权限受控 API；回调提供当前权限、可见书目、分页、存储及书库身份。"""
+                    database: Callable[[], Path], library: Callable[[], str],
+                    on_move: Callable[[int], None] | None = None) -> Blueprint:
+    """构造权限受控 API；回调提供权限、可见书目、分页、存储及身份，on_move 在归类后清理跨域关联。"""
     api = Blueprint('library_categories', __name__)
 
     @api.after_request
@@ -166,14 +167,16 @@ def build_blueprint(access: Callable[[], CategoryAccess], resolve: Callable[[int
             if selected not in store.enabled():
                 return jsonify(error='category_disabled'), 409
             store.assign(scope, book, selected)
+            if on_move is not None:
+                on_move(book_id)
         return jsonify(book_id=book_id, category=store.assignments(scope).get(book,Category.BOOKS).value,
                        can_edit=permission.editor)
 
     return api
 
 
-def create_blueprint() -> Blueprint:
-    """接入正式 Calibre 权限、查询、模板和用户导航，保留原资料文件与阅读能力。"""
+def create_blueprint(on_move: Callable[[int], None] | None = None) -> Blueprint:
+    """接入正式 Calibre；on_move 可替换跨域关联清理，默认使用真实书架清理路径。"""
     from . import calibre_db, config, db, ub
     from .cw_login import current_user
     from .render_template import render_title_template
@@ -210,7 +213,8 @@ def create_blueprint() -> Blueprint:
             ', '.join(author.name.replace('|',',') for author in book.authors),
             book.series[0].name if book.series else None,str(book.series_index) if book.series_index is not None else None) for book in rows))
 
-    api = build_blueprint(access, lambda book_id:getattr(calibre_db.get_filtered_book(book_id),'uuid',None), listing,database,library)
+    from .library_domains import invalidate_shelves
+    api = build_blueprint(access, lambda book_id:getattr(calibre_db.get_filtered_book(book_id),'uuid',None), listing,database,library,on_move or invalidate_shelves)
 
     @api.app_context_processor
     def navigation() -> dict[str, tuple[Category, ...]]:
@@ -221,7 +225,8 @@ def create_blueprint() -> Blueprint:
     def home() -> Response | None:
         """认证用户的书库首页使用分类入口；其余既有路由保持可用。"""
         if request.endpoint == 'web.index' and access().viewer:
-            return redirect(url_for('library_categories.page',category='books'))
+            from .library_domains import current_domain
+            return redirect(url_for('library_categories.page',category=current_domain().value))
         return None
 
     @api.get('/libraries/<category>')

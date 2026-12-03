@@ -108,7 +108,11 @@ def make_environment(root: Path) -> CategoryEnvironment:
         return ''
 
     app.jinja_loader.loaders[0].mapping['fixture_detail.html']='''{% extends 'layout.html' %}{% block body %}<input type="hidden" name="csrf_token" value="{{csrf_token()}}"><div data-category-book="{{url_for('library_categories.assignment',book_id=book_id)}}" data-category-config="{{url_for('library_categories.configuration')}}"><label>资料类别 <select disabled></select></label><p role="status"></p></div>{% endblock %}'''
-    app.register_blueprint(create_blueprint())
+    def no_shelf_membership(identifier: int) -> None:
+        """本夹具没有书架表；identifier 的跨域关联由完整应用验收覆盖。"""
+        return None
+
+    app.register_blueprint(create_blueprint(on_move=no_shelf_membership))
     return CategoryEnvironment(app,user,session)
 
 

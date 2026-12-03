@@ -115,7 +115,7 @@ struct LibraryView: View {
         .onChange(of: typeSize) { _, size in
             columnVisibility = size.isAccessibilitySize ? .detailOnly : .all
         }
-        .task { await model.loadShelves() }
+        .task(id: model.selectedCategory) { await model.loadShelves() }
         .onChange(of:scenePhase) { _,phase in if phase == .active { Task {await model.loadCategories();await model.load()} } }
         .task(id: model.requestKey) {
             do {

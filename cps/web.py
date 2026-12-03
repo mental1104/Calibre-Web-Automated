@@ -44,6 +44,7 @@ from .cw_babel import get_available_locale
 from .usermanagement import login_required_if_no_ano
 from .kobo_sync_status import remove_synced_book
 from . import magic_shelf
+from .library_domains import current_domain
 from .render_template import render_title_template
 from .kobo_sync_status import change_archived_books
 from . import limiter
@@ -1122,6 +1123,7 @@ def create_magic_shelf():
         
         try:
             new_shelf = ub.MagicShelf(
+                library_domain=current_domain().value,
                 name=name,
                 user_id=current_user.id,
                 rules=rules,
@@ -1285,12 +1287,14 @@ def duplicate_magic_shelf(shelf_id):
         counter = 1
         while ub.session.query(ub.MagicShelf).filter(
             ub.MagicShelf.user_id == current_user.id,
+            ub.MagicShelf.library_domain == shelf.library_domain,
             ub.MagicShelf.name == new_name
         ).first():
             counter += 1
             new_name = f"{shelf.name} (Copy {counter})"
         
         duplicate_shelf = ub.MagicShelf(
+            library_domain=shelf.library_domain,
             user_id=current_user.id,
             name=new_name,
             icon=shelf.icon,

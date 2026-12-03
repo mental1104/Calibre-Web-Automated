@@ -22,6 +22,7 @@ from .usermanagement import requires_basic_auth_if_no_ano, auth
 from .helper import get_download_link, get_book_cover
 from .pagination import Pagination
 from .web import render_read_books
+from .library_domains import current_domain
 
 
 opds = Blueprint('opds', __name__)
@@ -552,7 +553,8 @@ def feed_languages(book_id):
 
 @opds.route("/opds/shelfindex")
 @requires_basic_auth_if_no_ano
-def feed_shelfindex():
+def feed_shelfindex() -> Response:
+    """按当前资料域返回用户可见书架；library 查询参数或请求头沿用 Web 的域契约。"""
     if not (auth.current_user().is_authenticated or g.allow_anonymous):
         abort(404)
     off = request.args.get("offset") or 0
@@ -561,6 +563,7 @@ def feed_shelfindex():
     else:
         shelf = ub.session.query(ub.Shelf).filter(
             or_(ub.Shelf.is_public == 1, ub.Shelf.user_id == auth.current_user().id)).order_by(ub.Shelf.name).all()
+    shelf = [item for item in shelf if item.library_domain == current_domain().value]
     number = len(shelf)
     pagination = Pagination((int(off) / (int(config.config_books_per_page)) + 1), config.config_books_per_page,
                             number)
@@ -569,7 +572,8 @@ def feed_shelfindex():
 
 @opds.route("/opds/magicshelfindex")
 @requires_basic_auth_if_no_ano
-def feed_magic_shelfindex():
+def feed_magic_shelfindex() -> Response:
+    """仅输出当前资料域的魔法书架索引，规则仍保留在服务端。"""
     if not (auth.current_user().is_authenticated or g.allow_anonymous):
         abort(404)
     off = request.args.get("offset") or 0
@@ -591,7 +595,7 @@ def feed_magic_shelfindex():
             self.is_magic_shelf = True
             self.opds_url = url_for('opds.feed_magic_shelf', shelf_id=magic.id)
 
-    listelements = [OpdsMagicShelfEntry(magic) for magic in magic_shelves]
+    listelements = [OpdsMagicShelfEntry(magic) for magic in magic_shelves if magic.library_domain == current_domain().value]
     pagination = Pagination((int(off) / (int(config.config_books_per_page)) + 1),
                             config.config_books_per_page,
                             len(listelements))
@@ -600,7 +604,8 @@ def feed_magic_shelfindex():
 
 @opds.route("/opds/shelf/<int:book_id>")
 @requires_basic_auth_if_no_ano
-def feed_shelf(book_id):
+def feed_shelf(book_id: int) -> Response:
+    """读取 book_id 标识的书架；此旧协议参数实际为书架 ID，必须核对其域归属。"""
     if not (auth.current_user().is_authenticated or g.allow_anonymous):
         abort(404)
     off = request.args.get("offset") or 0
@@ -615,6 +620,8 @@ def feed_shelf(book_id):
     result = list()
     pagination = list()
     # user is allowed to access shelf
+    if shelf and shelf.library_domain != current_domain().value:
+        abort(404)
     if shelf:
         result, __, pagination = calibre_db.fill_indexpage((int(off) / (int(config.config_books_per_page)) + 1),
                                                            config.config_books_per_page,

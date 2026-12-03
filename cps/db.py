@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from sqlite3 import OperationalError as sqliteOperationalError
 import sqlite3
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy import create_engine
 from sqlalchemy import Table, Column, ForeignKey, CheckConstraint
 from sqlalchemy import String, Integer, Boolean, TIMESTAMP, Float
@@ -942,7 +943,9 @@ class CalibreDB:
             log.error("Database error: {}".format(e))
 
     # Language and content filters for displaying in the UI
-    def common_filters(self, allow_show_archived=False, return_all_languages=False, viewing_tag_id=None):
+    def common_filters(self, allow_show_archived: bool = False, return_all_languages: bool = False, viewing_tag_id: int | None = None, include_domain: bool = True) -> ColumnElement[bool]:
+        """返回账号与资料域的组合条件；allow_show_archived 显示归档，return_all_languages 跳过语言限制，
+        viewing_tag_id 保留当前标签，include_domain=False 供目录计数或书架按自身归属显式限定域。"""
         if not allow_show_archived:
             archived_books = (ub.session.query(ub.ArchivedBook)
                               .filter(ub.ArchivedBook.user_id==int(current_user.id))
@@ -993,7 +996,17 @@ class CalibreDB:
             pos_content_cc_filter = true()
             neg_content_cc_filter = false()
         return and_(lang_filter, pos_content_tags_filter, ~neg_content_tags_filter,
-                    pos_content_cc_filter, ~neg_content_cc_filter, archived_filter)
+                    pos_content_cc_filter, ~neg_content_cc_filter, archived_filter,
+                    self.library_domain_filter() if include_domain else true())
+
+    @staticmethod
+    def library_domain_filter() -> ColumnElement[bool]:
+        """返回当前请求域条件；栏目目录自行按目标域筛选，后台任务保留全库行为。"""
+        from flask import has_request_context, request
+        from .library_domains import book_filter
+        if has_request_context() and request.blueprint=='library_categories':
+            return true()
+        return book_filter()
 
     def generate_linked_query(self, config_read_column, database):
         # Safety: session can be briefly None during DB reconnects

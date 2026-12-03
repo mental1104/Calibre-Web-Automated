@@ -4,6 +4,9 @@
  const script=document.querySelector('script[data-book-management]');
  if(!script||document.querySelector('.book-management-root')||document.body.matches('.duplicates,.book_table'))return;
  const endpoint=script.dataset.api,selection=new Map();let cards=[],anchor=null,explicit=false,running=false,capability,menuVersion=0,menuState;
+ const initial=document.querySelector('#book-management-initial');
+ let capabilityValue=initial?JSON.parse(initial.textContent):{can_edit:false,can_delete:false,can_download:false,can_read_state:false,categories:[],shelves:[]};
+ const previews=new Map();
  const portal=document.createElement('div');portal.className='book-management-root';
  portal.innerHTML='<button class="book-management-launch" type="button" title="Ctrl / ⌘ 点选，Shift 连选">批量管理</button><div class="book-selection-bar" hidden><strong data-selection-count></strong><button type="button" data-selection-all>全选已加载</button><button type="button" data-selection-actions>管理所选</button><button type="button" data-selection-clear>取消选择</button></div><div class="book-actions-menu" role="menu" aria-label="书籍管理" hidden></div><div class="book-management-feedback" role="status" hidden><button type="button" data-feedback-close aria-label="关闭结果">×</button><strong data-feedback-title></strong><details hidden><summary>查看未完成项</summary><ul></ul></details></div><dialog class="book-delete-dialog" aria-labelledby="book-delete-title"><h2 id="book-delete-title">确认删除</h2><p data-delete-description></p><ul data-delete-titles></ul><div><button type="button" data-delete-cancel>取消</button><button type="button" class="book-action-danger" data-delete-confirm></button></div></dialog>';
  document.body.append(portal);
@@ -14,7 +17,7 @@
  function element(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
  /** 发送当前账号的同源请求；400 时刷新 CSRF 后仅重放相同正文，不自动重试未知网络结果。 */
  async function api(path='',body,refreshed=false){
-  const options={credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'}};
+  const options={credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest','X-Library-Domain':script.dataset.library||'books'}};
   if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.headers['X-CSRFToken']=document.querySelector('[name="csrf_token"]')?.value||'';options.body=JSON.stringify(body);}
   const response=await fetch(endpoint+path,options);
   if(response.status===400&&body!==undefined&&!refreshed){await capabilities(true);return api(path,body,true);}
@@ -24,7 +27,7 @@
  }
  /** 读取真实权限与新令牌；force 为真时不复用上一次能力快照。 */
  async function capabilities(force=false){
-  if(!capability||force)capability=api().then(value=>{if(value.csrf_token)for(const input of document.querySelectorAll('[name="csrf_token"]'))input.value=value.csrf_token;return value;}).catch(error=>{capability=null;throw error;});
+  if(!capability||force)capability=api().then(value=>{capabilityValue=value;if(value.csrf_token)for(const input of document.querySelectorAll('[name="csrf_token"]'))input.value=value.csrf_token;return value;}).catch(error=>{capability=null;throw error;});
   return capability;
  }
  /** 取得当前可见且唯一的卡片，按屏幕阅读顺序排列；随机推荐里的重复书只计一次。 */
@@ -65,11 +68,13 @@
    if(!state.capabilities.shelves.length)item('暂无可编辑的普通书架',()=>{},{disabled:true});
    for(const shelf of state.capabilities.shelves)item(shelf.title,()=>execute(view,{shelf_id:shelf.id},state.targets));
   }else if(view==='read'||view==='download'){
-   for(const format of state.primary.formats){const url=format[view==='read'?'read_url':'download_url'];if(url)link(format.name,url);}
+   const formats=state.primary.formats.filter(format=>format[view==='read'?'read_url':'download_url']);
+   for(const format of formats)link(format.name,format[view==='read'?'read_url':'download_url']);
+   if(!formats.length)item(view==='read'?'暂无可在线阅读的格式':'暂无可下载的格式',()=>{},{disabled:true});
   }else{
    if(state.primary){link('查看详情',state.primary.detail_url);link('在新标签页打开',state.primary.detail_url,true);
-    if(state.primary.formats.some(format=>format.read_url))item('阅读 / 收听  ›',()=>draw('read'));
-    if(state.primary.formats.some(format=>format.download_url))item('下载格式  ›',()=>draw('download'));
+    item('阅读 / 收听  ›',()=>openFormats('read'));
+    if(state.capabilities.can_download)item('下载格式  ›',()=>openFormats('download'));
     if(state.primary.edit_url)link('编辑书籍信息',state.primary.edit_url);separator();}
    if(state.capabilities.can_edit)item('移到栏目  ›',()=>draw('category'));
    item('加入收藏',()=>execute('favorite',{},state.targets));item('取消收藏',()=>execute('unfavorite',{},state.targets));
@@ -82,11 +87,29 @@
  }
  /** 分批核对 targets 与服务端实际 UUID；任何目标不可见或已替换时整组停止。 */
  async function preview(targets){const books=[];for(let index=0;index<targets.length;index+=100){const chunk=targets.slice(index,index+100),value=await api('/preview',{ids:chunk.map(book=>book.id)});if(value.missing.length||value.books.length!==chunk.length)throw new Error('部分资料已移除或不可访问，请刷新后重新选择。');for(const book of value.books){const original=chunk.find(target=>target.id===book.id);if(!original?.uuid||original.uuid.toLowerCase()!==book.uuid.toLowerCase())throw new Error('书籍身份已变化，请刷新后重新选择。');books.push(book);}}return books;}
- /** 打开冻结选择的右键菜单；已选项上的右键不会把整组选择缩成一本。 */
- async function openMenu(point,targets=[...selection.values()]){
-  if(running||!targets.length)return;const version=++menuVersion;menu.hidden=false;menu.replaceChildren(element('div','book-menu-heading','正在读取管理权限…'));position(point);
-  try{const permissions=await capabilities();const primary=targets.length===1?(await preview(targets))[0]:null;if(version!==menuVersion||menu.hidden)return;menuState={point,targets,capabilities:permissions,primary};draw();}
-  catch(error){if(version!==menuVersion||menu.hidden)return;menu.replaceChildren(element('div','book-menu-heading',error.message));item('重试菜单',()=>openMenu(point,targets));position(point);}
+ /** 预取 target 的格式快照；一分钟内按 ID 和 UUID 复用，只读失败不影响菜单打开。
+  * 返回 Promise，成功得到当前书目，失败仍由具体操作展示；缓存最多保留 100 本。
+  */
+ function primaryBook(target){
+  const key=target.id+':'+target.uuid,entry=previews.get(key);
+  if(entry&&Date.now()-entry.time<60000)return entry.promise;
+  const next={time:Date.now()};next.promise=preview([target]).then(books=>{next.book=books[0];return next.book;}).catch(error=>{if(previews.get(key)===next)previews.delete(key);throw error;});
+  previews.set(key,next);if(previews.size>100)previews.delete(previews.keys().next().value);return next.promise;
+ }
+ /** 仅在用户进入 read/download 格式子菜单时等待详情；失败保留原菜单并显示可重试结果。 */
+ async function openFormats(view){
+  const state=menuState,version=menuVersion;if(!state)return;
+  try{const book=await primaryBook(state.targets[0]);if(menu.hidden||version!==menuVersion)return;state.primary=book;draw(view);}
+  catch(error){if(!menu.hidden&&version===menuVersion)report(error.message);}
+ }
+ /** 同步打开 point 处的冻结 targets 菜单；权限来自页面快照，无网络等待或加载占位。
+  * targets 默认当前选择，右键已选卡片保持整组；执行时仍重新校验服务端权限和 UUID。
+  */
+ function openMenu(point,targets=[...selection.values()]){
+  if(running||!targets.length)return;menuVersion++;menu.hidden=false;
+  const target=targets[0],cached=previews.get(target.id+':'+target.uuid),base=script.dataset.bookBase||'/book/0';
+  const primary=targets.length===1?(cached?.book&&Date.now()-cached.time<60000?cached.book:{...target,detail_url:base.replace(/0$/,target.id),edit_url:capabilityValue.can_edit?script.dataset.editBase?.replace(/0$/,target.id):null,formats:[]}):null;
+  menuState={point,targets,capabilities:capabilityValue,primary};draw();
  }
  /** 让用户核对删除标题和总数；取消、Esc 或确认都移除本轮监听，不留下旧选择。 */
  function confirmDelete(books){
@@ -162,6 +185,10 @@
  });
  launch.onclick=()=>{explicit=true;render();};bar.querySelector('[data-selection-clear]').onclick=clear;bar.querySelector('[data-selection-all]').onclick=()=>{if(!running){for(const card of visible())selection.set(Number(card.dataset.managedBookId),snapshot(card));render();}};
  bar.querySelector('[data-selection-actions]').onclick=event=>{const rect=event.currentTarget.getBoundingClientRect();void openMenu({x:rect.left,y:rect.top-10});};feedback.querySelector('[data-feedback-close]').onclick=()=>{feedback.hidden=true;};
+ // 指针移入或键盘聚焦时预取格式；右键打开本身始终同步，关闭后也不会被迟到请求重开。
+ document.addEventListener('pointerover',event=>{const card=targetCard(event);if(card)void primaryBook(snapshot(card)).catch(()=>{});});
+ document.addEventListener('focusin',event=>{const card=targetCard(event);if(card)void primaryBook(snapshot(card)).catch(()=>{});});
+ void capabilities().catch(()=>{});
  window.addEventListener('resize',closeMenu);document.addEventListener('scroll',event=>{if(!(event.target instanceof Node&&menu.contains(event.target)))closeMenu();},true);
  const content=document.querySelector('body > .container-fluid > .row-fluid > .col-sm-10');let scheduled=false;
  if(content)new MutationObserver(()=>{if(!scheduled){scheduled=true;requestAnimationFrame(()=>{scheduled=false;prepare();});}}).observe(content,{childList:true,subtree:true});

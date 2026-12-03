@@ -3,7 +3,7 @@
     "use strict";
     function errorText(error) { return error.message || "收藏操作失败，请重试。"; }
     async function api(url, value) {
-        const options = {headers: {Accept: "application/json"}, cache: "no-store"};
+        const options = {headers: {Accept: "application/json", "X-Library-Domain": document.querySelector('meta[name="library-domain"]')?.content || "books"}, cache: "no-store"};
         if (value !== undefined) {
             options.method = "PUT";
             options.headers["Content-Type"] = "application/json";

@@ -9,6 +9,7 @@ import re
 
 from . import db, ub, logger
 from .cw_login import current_user
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy import and_, or_, not_, false
 from sqlalchemy.sql.expression import func
 from sqlalchemy.exc import SQLAlchemyError
@@ -571,20 +572,11 @@ def build_query_from_rules(rules_json, user_id=None):
     
     return None
 
-def get_books_for_magic_shelf(shelf_id, page=1, page_size=None, sort_order=None, sort_param='stored', bypass_cache=False):
-    """
-    Takes a MagicShelf ID and returns a paginated list of book objects that match its rules.
-    
-    Args:
-        shelf_id: ID of the magic shelf
-        page: Page number (1-indexed)
-        page_size: Number of books per page (None = all books)
-        sort_order: SQLAlchemy order_by expression
-        sort_param: String identifier for the sort order (used for cache key)
-        bypass_cache: If True, forces a database query and cache update
-    
-    Returns:
-        tuple: (books, total_count)
+def get_books_for_magic_shelf(shelf_id: int, page: int = 1, page_size: int | None = None, sort_order: list[ColumnElement] | ColumnElement | None = None, sort_param: str = 'stored', bypass_cache: bool = False) -> tuple[list[db.Books], int]:
+    """返回 shelf_id 自身资料域内的书籍和总数；缓存命中仍重新核对域和账号可见性。
+
+    page 从 1 开始，page_size 为空时返回全部；sort_order 给出排序表达式，sort_param 区分缓存，
+    bypass_cache 为真时重算规则。无有效规则或查询失败时返回空列表及零总数。
     """
     try:
         magic_shelf = ub.session.query(ub.MagicShelf).get(shelf_id)
@@ -592,6 +584,9 @@ def get_books_for_magic_shelf(shelf_id, page=1, page_size=None, sort_order=None,
             log.warning(f"Magic shelf with ID {shelf_id} not found")
             return [], 0
 
+        from .library_domains import book_filter
+        from .library_categories import Category
+        # 每个域的分类结果可即时变化，已存在的缓存 ID 也必须再次按域和可见性核对。
         # 1. Check Cache
         if not bypass_cache and current_user.is_authenticated:
             cache = ub.session.query(ub.MagicShelfCache).filter_by(
@@ -612,8 +607,12 @@ def get_books_for_magic_shelf(shelf_id, page=1, page_size=None, sort_order=None,
                 is_expired = (now - created_at) > timedelta(minutes=30) or now.date() != created_at.date()
                 
                 if not is_expired:
-                    all_ids = cache.book_ids
-                    total_count = cache.total_count
+                    cached_db = db.CalibreDB(init=True)
+                    allowed = {row.id for row in cached_db.session.query(db.Books.id).filter(
+                        db.Books.id.in_(cache.book_ids), book_filter(Category(magic_shelf.library_domain)),
+                        cached_db.common_filters(include_domain=False))}
+                    all_ids = [identifier for identifier in cache.book_ids if identifier in allowed]
+                    total_count = len(all_ids)
                     
                     # Slice for pagination
                     if page_size is not None and page_size > 0:
@@ -655,7 +654,9 @@ def get_books_for_magic_shelf(shelf_id, page=1, page_size=None, sort_order=None,
         query = query.filter(query_filter)
 
         # Apply standard user permissions filters
-        query = query.filter(cdb.common_filters())
+        from .library_domains import book_filter
+        from .library_categories import Category
+        query = query.filter(cdb.common_filters(include_domain=False), book_filter(Category(magic_shelf.library_domain)))
 
         # Join Series table if sort order references it (e.g. author sort
         # includes series name for sub-sorting within each author).
@@ -733,16 +734,8 @@ def get_books_for_magic_shelf(shelf_id, page=1, page_size=None, sort_order=None,
         return [], 0
 
 
-def get_book_count_for_magic_shelf(shelf_id):
-    """
-    Efficiently gets the total count of books for a magic shelf.
-    
-    Args:
-        shelf_id: ID of the magic shelf
-    
-    Returns:
-        int: Total count of matching books
-    """
+def get_book_count_for_magic_shelf(shelf_id: int) -> int:
+    """返回 shelf_id 自身域内符合规则且账号可见的数量；不存在、规则无效或查询失败返回零。"""
     try:
         magic_shelf = ub.session.query(ub.MagicShelf).get(shelf_id)
         if not magic_shelf:
@@ -763,7 +756,9 @@ def get_book_count_for_magic_shelf(shelf_id):
         query = query.filter(query_filter)
         
         # Apply standard user permissions filters
-        query = query.filter(cdb.common_filters())
+        from .library_domains import book_filter
+        from .library_categories import Category
+        query = query.filter(cdb.common_filters(include_domain=False), book_filter(Category(magic_shelf.library_domain)))
         
         return query.count()
         

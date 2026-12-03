@@ -243,14 +243,16 @@ final class LibraryClientTests: XCTestCase {
         "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'>\(body)</feed>"
     }
 
+    /// 曲谱域索引必须携带域和原有认证，不受反向代理路径前缀影响。
     func testShelfCatalogUsesAuthenticatedOPDSAndProxyPrefix() async throws {
         let connection = try await authenticatedClient()
         StubProtocol.handler = { request in
             XCTAssertEqual(request.url!.path, "/books/opds/magicshelfindex")
+            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "library" })?.value, "scores")
             XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Basic ") == true)
             return .init(url: request.url!, body: self.atom("<entry><title>✨ Science &amp; Fiction</title><link rel='subsection' href='/books/opds/magicshelf/7'/></entry>"), type: "application/atom+xml")
         }
-        let shelves = try await connection.shelves(kind: .magicshelf)
+        let shelves = try await connection.shelves(kind: .magicshelf, category: .scores)
         XCTAssertEqual(shelves.first?.title, "✨ Science & Fiction")
         XCTAssertEqual(shelves.first?.id, "magicshelf-7")
     }
@@ -264,17 +266,19 @@ final class LibraryClientTests: XCTestCase {
         catch { XCTAssertEqual(error as? LibraryReadError, .invalidResponse) }
     }
 
+    /// 漫画域的搜索跨分页继续携带域，不会退回默认书库。
     func testShelfSearchScansPastUnmatchedPages() async throws {
         let connection = try await authenticatedClient()
         var offsets: [String] = []
         StubProtocol.handler = { request in
             let offset = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.first!.value!
+            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "library" })?.value, "comics")
             offsets.append(offset)
             let first = offset == "0"
             let body = "<entry><title>\(first ? "Other" : "Orbit")</title><id>urn:uuid:11111111-1111-4111-8111-111111111111</id><author><name>Ada</name></author><link rel='http://opds-spec.org/acquisition' href='/books/opds/download/42/pdf/'/></entry>" + (first ? "<link rel='next' href='/books/opds/magicshelf/7?offset=20'/>" : "")
             return .init(url: request.url!, body: self.atom(body), type: "application/atom+xml")
         }
-        let page = try await connection.shelfBooks(.init(number: 7, title: "Recent", kind: .magicshelf), query: "Orbit")
+        let page = try await connection.shelfBooks(.init(number: 7, title: "Recent", kind: .magicshelf), query: "Orbit", category: .comics)
         XCTAssertEqual(offsets, ["0", "20"])
         XCTAssertEqual(page.books.first?.id, 42)
         XCTAssertEqual(page.books.first?.title, "Orbit")
@@ -340,6 +344,7 @@ final class LibraryClientTests: XCTestCase {
         XCTAssertEqual(writes, [true, true])
     }
 
+    /// 文档收藏同时携带搜索、分页和资料域，解码结果保持既有契约。
     func testFavoritesPaginationSearchAndBookDecoding() async throws {
         let connection = try client()
         StubProtocol.handler = { request in
@@ -347,9 +352,10 @@ final class LibraryClientTests: XCTestCase {
             let args = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
             XCTAssertEqual(args.first(where: { $0.name == "search" })?.value, "收藏 & 书")
             XCTAssertEqual(args.first(where: { $0.name == "offset" })?.value, "30")
+            XCTAssertEqual(args.first(where: { $0.name == "library" })?.value, "documents")
             return .init(url: request.url!, body: "{\"total\":31,\"totalNotFiltered\":32,\"rows\":[{\"id\":7,\"uuid\":\"seven\",\"title\":\"Title\",\"authors\":\"Author\",\"series_index\":1.5}]}")
         }
-        let page = try await connection.favoriteBooks(query: "收藏 & 书", offset: 30)
+        let page = try await connection.favoriteBooks(query: "收藏 & 书", offset: 30, category: .documents)
         XCTAssertEqual(page.total, 31)
         XCTAssertEqual(page.rows.first?.series_index, "1.5")
     }

@@ -275,10 +275,10 @@ public final class LibraryClient {
         return data
     }
 
-    /// 复用服务端 OPDS 权限与规则，不把智能列表规则复制到设备端。
-    public func shelves(kind: LibraryShelf.Kind) async throws -> [LibraryShelf] {
+    /// 读取 category 域的 kind 书架；默认书库，服务端负责规则和账号权限，失败向调用方抛出。
+    public func shelves(kind: LibraryShelf.Kind, category: LibraryCategory = .books) async throws -> [LibraryShelf] {
         let endpoint = kind == .shelf ? "shelfindex" : "magicshelfindex"
-        let feed = try await shelfFeed(path: "opds/" + endpoint, offset: 0)
+        let feed = try await shelfFeed(path: "opds/" + endpoint, offset: 0, category: category)
         // 现有服务端目录索引返回完整列表；忽略其重复分页链接。
         var seen = Set<Int>()
         return try feed.entries.map { entry in
@@ -293,8 +293,8 @@ public final class LibraryClient {
         }.filter { seen.insert($0.number).inserted }
     }
 
-    /// 智能列表每次由服务端重算；搜索遍历目录分页以覆盖尚未加载的书目。
-    public func shelfBooks(_ shelf: LibraryShelf, query: String = "", offset: Int = 0) async throws -> LibraryShelfPage {
+    /// 在 category 域读取 shelf，query 搜索全部分页，offset 指定首批位置；跨域请求由服务端拒绝。
+    public func shelfBooks(_ shelf: LibraryShelf, query: String = "", offset: Int = 0, category: LibraryCategory = .books) async throws -> LibraryShelfPage {
         guard shelf.number > 0, offset >= 0 else { throw LibraryReadError.invalidResponse }
         let path = "opds/\(shelf.kind.rawValue)/\(shelf.number)"
         var cursor = offset
@@ -302,7 +302,7 @@ public final class LibraryClient {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         while true {
             try Task.checkCancellation()
-            let feed = try await shelfFeed(path: path, offset: cursor)
+            let feed = try await shelfFeed(path: path, offset: cursor, category: category)
             for entry in feed.entries {
                 let uuid = entry.identifier.replacingOccurrences(of: "urn:uuid:", with: "")
                 guard UUID(uuidString: uuid) != nil else { throw LibraryReadError.invalidResponse }
@@ -348,10 +348,11 @@ public final class LibraryClient {
         }
     }
 
-    private func shelfFeed(path: String, offset: Int) async throws -> ShelfFeed {
+    /// 以已认证 OPDS 请求 path 的 offset 分页和 category 域；返回解码目录，协议或权限异常抛出。
+    private func shelfFeed(path: String, offset: Int, category: LibraryCategory) async throws -> ShelfFeed {
         guard let companionAuthorization else { throw LibraryReadError.sessionExpired }
         var components = URLComponents(url: server.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "offset", value: String(offset))]
+        components.queryItems = [URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "library", value: category.rawValue)]
         var request = URLRequest(url: components.url!)
         request.setValue(companionAuthorization, forHTTPHeaderField: "Authorization")
         request.setValue("application/atom+xml", forHTTPHeaderField: "Accept")
@@ -533,10 +534,11 @@ public final class LibraryClient {
         try await favoriteState(bookID: bookID, value: favorite)
     }
 
-    public func favoriteBooks(query: String = "", offset: Int = 0, limit: Int = 30) async throws -> LibraryPage {
+    /// 返回 category 域内匹配 query 的收藏，offset/limit 控制分页；默认书库，服务端再次核对域和权限。
+    public func favoriteBooks(query: String = "", offset: Int = 0, limit: Int = 30, category: LibraryCategory = .books) async throws -> LibraryPage {
         guard offset >= 0, (1...100).contains(limit) else { throw LibraryReadError.invalidResponse }
         var url = URLComponents(url: server.appendingPathComponent("api/mobile/v1/favorites"), resolvingAgainstBaseURL: false)!
-        url.queryItems = [URLQueryItem(name: "search", value: query), URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: String(limit))]
+        url.queryItems = [URLQueryItem(name: "search", value: query), URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "library", value: category.rawValue)]
         let page = try JSONDecoder().decode(LibraryPage.self, from: await favoriteRequest(url.url!))
         guard page.total >= 0, page.totalNotFiltered >= page.total, page.rows.count <= limit else { throw LibraryReadError.invalidResponse }
         return page

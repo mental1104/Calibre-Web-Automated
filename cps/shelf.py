@@ -8,7 +8,7 @@
 import sys
 from datetime import datetime, timezone
 
-from flask import Blueprint, flash, redirect, request, url_for, abort, jsonify
+from flask import Response, Blueprint, flash, redirect, request, url_for, abort, jsonify
 from flask_babel import gettext as _
 from .cw_login import current_user
 from sqlalchemy.exc import InvalidRequestError, OperationalError
@@ -21,11 +21,13 @@ from .services import hardcover
 log = logger.create()
 
 shelf = Blueprint('shelf', __name__)
+from .library_domains import current_domain, book_domain, book_filter
 
 
 @shelf.route("/shelf/add/<int:shelf_id>/<int:book_id>", methods=["POST"])
 @user_login_required
-def add_to_shelf(shelf_id, book_id):
+def add_to_shelf(shelf_id: int, book_id: int) -> Response | tuple[str, int]:
+    """把可见 book_id 加入同域 shelf_id；跨域返回 409，其他结果沿用表单跳转或 XHR 状态。"""
     xhr = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
     shelf = ub.session.query(ub.Shelf).filter(ub.Shelf.id == shelf_id).first()
     if shelf is None:
@@ -57,6 +59,8 @@ def add_to_shelf(shelf_id, book_id):
         maxOrder = maxOrder[0]
 
     book = calibre_db.session.query(db.Books).filter(db.Books.id == book_id).one_or_none()
+    if book and book_domain(book_id).value != shelf.library_domain:
+        return 'Book and shelf belong to different libraries', 409
     if not book:
         log.error("Invalid Book Id: %s. Could not be added to shelf %s", book_id, shelf.name)
         if not xhr:
@@ -121,7 +125,8 @@ def add_to_shelf(shelf_id, book_id):
 
 @shelf.route("/shelf/massadd/<int:shelf_id>", methods=["POST"])
 @user_login_required
-def search_to_shelf(shelf_id):
+def search_to_shelf(shelf_id: int) -> Response:
+    """把当前账号搜索结果重新按可见性及 shelf_id 所属域核对后加入，返回原导航跳转。"""
     shelf = ub.session.query(ub.Shelf).filter(ub.Shelf.id == shelf_id).first()
     if shelf is None:
         log.error("Invalid shelf specified: {}".format(shelf_id))
@@ -151,6 +156,9 @@ def search_to_shelf(shelf_id):
             flash(_("Books are already part of the shelf: %(name)s", name=shelf.name), category="error")
             return redirect(url_for('web.index'))
 
+        # 搜索结果必须重新按书架域和账号可见性核对，不能重放另一个标签页的搜索集合。
+        books_for_shelf = [row.id for row in calibre_db.session.query(db.Books.id).filter(
+            db.Books.id.in_(books_for_shelf), calibre_db.common_filters(), book_filter(current_domain()))]
         maxOrder = ub.session.query(func.max(ub.BookShelf.order)).filter(ub.BookShelf.shelf == shelf_id).first()[0] or 0
 
         for book in books_for_shelf:
@@ -248,8 +256,9 @@ def remove_from_shelf(shelf_id, book_id):
 
 @shelf.route("/shelf/create", methods=["GET", "POST"])
 @user_login_required
-def create_shelf():
-    shelf = ub.Shelf()
+def create_shelf() -> str | Response:
+    """在当前资料域创建书架，返回创建表单或保存后的详情跳转。"""
+    shelf = ub.Shelf(library_domain=current_domain().value)
     return create_edit_shelf(shelf, page_title=_("Create a Shelf"), page="shelfcreate")
 
 
@@ -399,7 +408,8 @@ def create_edit_shelf(shelf, page_title, page, shelf_id=False):
                                  sync_only_selected_shelves=sync_only_selected_shelves)
 
 
-def check_shelf_is_unique(title, is_public, shelf_id=False):
+def check_shelf_is_unique(title: str, is_public: int, shelf_id: int | bool = False) -> bool:
+    """判断当前域内 title 是否可用；is_public 选择共享或私有范围，shelf_id 编辑时排除自身。"""
     if shelf_id:
         ident = ub.Shelf.id != shelf_id
     else:
@@ -407,7 +417,7 @@ def check_shelf_is_unique(title, is_public, shelf_id=False):
     if is_public == 1:
         is_shelf_name_unique = ub.session.query(ub.Shelf) \
                                    .filter((ub.Shelf.name == title) & (ub.Shelf.is_public == 1)) \
-                                   .filter(ident) \
+                                   .filter(ident, ub.Shelf.library_domain == current_domain().value) \
                                    .first() is None
 
         if not is_shelf_name_unique:
@@ -418,7 +428,7 @@ def check_shelf_is_unique(title, is_public, shelf_id=False):
         is_shelf_name_unique = ub.session.query(ub.Shelf) \
                                    .filter((ub.Shelf.name == title) & (ub.Shelf.is_public == 0) &
                                            (ub.Shelf.user_id == int(current_user.id))) \
-                                   .filter(ident) \
+                                   .filter(ident, ub.Shelf.library_domain == current_domain().value) \
                                    .first() is None
 
         if not is_shelf_name_unique:
@@ -525,7 +535,8 @@ def render_show_shelf(shelf_type, shelf_id, page_no, sort_param):
 
 @shelf.route("/shelf/add_selected_to_shelf", methods=["POST"])
 @user_login_required
-def add_selected_to_shelf():
+def add_selected_to_shelf() -> tuple[Response, int]:
+    """从 JSON 读取目标书架与 book_ids，逐本拒绝跨域加入并返回明确的成功和错误计数。"""
     data = request.get_json()
     shelf_id = data.get("shelf_id")
     book_ids = data.get("book_ids", [])
@@ -546,6 +557,9 @@ def add_selected_to_shelf():
         return jsonify({'status': 'error', 'message': 'No books selected'}), 400
 
     for book_id in book_ids:
+        if book_domain(book_id).value != shelf.library_domain:
+            errors.append('Book and shelf belong to different libraries')
+            continue
         book = calibre_db.session.query(db.Books).filter(db.Books.id == book_id).one_or_none()
         if not book:
             errors.append(f"Book with ID {book_id} not found.")

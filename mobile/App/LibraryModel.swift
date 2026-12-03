@@ -32,6 +32,7 @@ final class LibraryModel: ObservableObject {
     /// 选择 category 主分类，清除书架、收藏和旧搜索，防止跨类别响应覆盖。
     func selectCategory(_ category: LibraryCategory) {
         selectedCategory=category;showingFavorites=false;selectedShelf=nil
+        shelfGeneration += 1;shelves=[];smartLists=[];shelfError=nil;isLoadingShelves=false
         generation += 1;search="";books=[];total=0;canLoadMore=false;errorMessage=nil
     }
     @Published private(set) var showingFavorites = false
@@ -88,19 +89,24 @@ final class LibraryModel: ObservableObject {
         books = []; total = 0; canLoadMore = false; errorMessage = nil
     }
 
-    /// 两种目录独立读取，一种失败时仍展示另一种及明确重试入口。
+    /// 书架刷新轮次；切域后使尚未返回的旧请求失效。
+    private var shelfGeneration = 0
+
+    /// 按当前域刷新两类书架；域切换或较新请求会使旧响应失效，不串入新域。
     func loadShelves() async {
-        guard !isLoadingShelves else { return }
+        shelfGeneration += 1
+        let requestGeneration=shelfGeneration,category=selectedCategory
         isLoadingShelves = true
         shelfError = nil
-        defer { isLoadingShelves = false }
+        defer { if shelfGeneration == requestGeneration { isLoadingShelves = false } }
         for kind in [LibraryShelf.Kind.shelf, .magicshelf] {
             do {
-                let items = try await client.shelves(kind: kind)
+                let items = try await client.shelves(kind: kind, category: category)
                 try Task.checkCancellation()
+                guard shelfGeneration == requestGeneration, selectedCategory == category else { return }
                 if kind == .shelf { shelves = items } else { smartLists = items }
             } catch {
-                if Task.isCancelled { return }
+                if Task.isCancelled || shelfGeneration != requestGeneration { return }
                 if !handleSession(error) { shelfError = error.localizedDescription }
             }
         }
@@ -176,14 +182,14 @@ final class LibraryModel: ObservableObject {
             let followingOffset: Int
             let more: Bool
             if let shelf = selectedShelf {
-                let page = try await client.shelfBooks(shelf, query: currentQuery, offset: offset)
+                let page = try await client.shelfBooks(shelf, query: currentQuery, offset: offset, category: selectedCategory)
                 rows = page.books
                 pageTotal = (append ? books.count : 0) + rows.count
                 followingOffset = page.nextOffset ?? 0
                 more = page.nextOffset != nil
             } else {
                 let page: LibraryPage
-                if showingFavorites { page=try await client.favoriteBooks(query:currentQuery,offset:offset) }
+                if showingFavorites { page=try await client.favoriteBooks(query:currentQuery,offset:offset,category:selectedCategory) }
                 else if categoriesAvailable { page=try await client.categoryBooks(selectedCategory,query:currentQuery,offset:offset) }
                 else { page=try await client.books(query:currentQuery,offset:offset) }
                 rows = page.rows

@@ -408,11 +408,13 @@ class User_Sessions(Base):
 
 # Baseclass representing Shelfs in calibre-web in app.db
 class Shelf(Base):
+    """归属单一资料域的普通书架；library_domain 不改变原有权限与书籍关系。"""
     __tablename__ = 'shelf'
 
     id = Column(Integer, primary_key=True)
     uuid = Column(String, default=lambda: str(uuid.uuid4()))
     name = Column(String)
+    library_domain = Column(String, nullable=False, default='books', server_default='books')
     is_public = Column(Integer, default=0)
     user_id = Column(Integer, ForeignKey('user.id'))
     kobo_sync = Column(Boolean, default=False)
@@ -426,11 +428,13 @@ class Shelf(Base):
 
 # Baseclass representing Magic Shelfs in calibre-web in app.db
 class MagicShelf(Base):
+    """归属单一资料域的动态规则列表；名称只在用户及所属域内保持唯一。"""
     __tablename__ = 'magic_shelf'
 
     id = Column(Integer, primary_key=True)
     uuid = Column(String, default=lambda: str(uuid.uuid4()))
     name = Column(String)
+    library_domain = Column(String, nullable=False, default='books', server_default='books')
     is_public = Column(Integer, default=0)
     is_system = Column(Boolean, default=False)  # System-created template shelves
     user_id = Column(Integer, ForeignKey('user.id'))
@@ -441,7 +445,7 @@ class MagicShelf(Base):
     last_modified = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (
-        UniqueConstraint('user_id', 'name', 'is_system', name='unique_user_system_shelf_name'),
+        UniqueConstraint('user_id', 'library_domain', 'name', 'is_system', name='unique_user_domain_system_shelf_name'),
     )
 
     def __repr__(self):
@@ -1127,6 +1131,9 @@ def migrate_Database(_session):
     migrate_oauth_provider_table(engine, _session)
     migrate_config_table(engine, _session)
     migrate_magic_shelf_table(engine, _session)
+    # 原书架归属书库，并将魔法书架名称唯一性收窄到各资料域。
+    from .library_domains import migrate_shelf_domains
+    migrate_shelf_domains(engine)
 
     # Ensure progress syncing tables in app.db (user-related tables)
     from .progress_syncing.models import ensure_app_db_tables
