@@ -278,6 +278,11 @@
       {%endif%}
     {% endfor %}
     {% block flash %}{% endblock %}
+    {% if library_categories %}
+    <nav aria-label="资料分类" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 24px">
+      {% for item in library_categories %}<a class="btn {{ 'btn-primary' if request.view_args and request.view_args.get('category') == item.value else 'btn-default' }}" href="{{ url_for('library_categories.page', category=item.value) }}" {% if request.view_args and request.view_args.get('category') == item.value %}aria-current="page"{% endif %}>{{ item.title }}</a>{% endfor %}
+    </nav>
+    {% endif %}
     {% if g.current_theme == 1 %}
       <div id="loader" hidden="true">
         <center>
@@ -476,6 +481,7 @@
     {% if current_user.is_authenticated %}
     <script src="{{ url_for('static', filename='js/annotation-sync.js') }}"></script>
     <script defer data-annotation-status data-owner="{{ current_user.id }}" src="{{ url_for('static', filename='js/annotation-status.js') }}"></script>
+    {% if library_categories %}<script defer src="{{ url_for('static', filename='js/library-categories.js') }}"></script>{% endif %}
     {% endif %}
   </body>
 </html>

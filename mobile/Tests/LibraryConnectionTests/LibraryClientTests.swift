@@ -442,6 +442,48 @@ final class LibraryClientTests: XCTestCase {
         XCTAssertEqual(replayBody["request_id"] as? String,identifier.uuidString)
         XCTAssertEqual(firstBody["make_primary"] as? Bool,true)
     }
+    /// 验证分类能力由服务端统一提供，归类提交使用刷新后的令牌和明确目标类别。
+    func testCategoryCapabilitiesAndConfirmedAssignment() async throws {
+        let client=try client()
+        var writes=0
+        StubProtocol.handler={ request in
+            let path=request.url!.path
+            if path.hasSuffix("/libraries") {
+                return .init(url:request.url!,body:#"{"categories":[{"id":"books","count":1},{"id":"scores","count":2}],"can_edit":true,"can_admin":false,"csrf_token":"category-token"}"#)
+            }
+            if request.httpMethod == "PUT" {
+                writes += 1
+                XCTAssertEqual(request.value(forHTTPHeaderField:"X-CSRFToken"),"category-token")
+                XCTAssertEqual(try? JSONDecoder().decode([String:String].self,from:request.httpBody!),["category":"scores"])
+                return .init(url:request.url!,body:#"{"book_id":1,"category":"scores","can_edit":true}"#)
+            }
+            return .init(url:request.url!,body:#"{"book_id":1,"category":"books","can_edit":true}"#)
+        }
+        let capability=try await client.libraryCategories()
+        XCTAssertEqual(capability.categories.map(\.id),[.books,.scores])
+        let before=try await client.bookCategory(bookID:1)
+        XCTAssertEqual(before.category,.books)
+        let saved=try await client.bookCategory(bookID:1,category:.scores)
+        XCTAssertEqual(saved.category,.scores);XCTAssertEqual(writes,1)
+    }
+
+    /// 确认分类分页在服务端执行并保留代理前缀；失效开关不能被视作成功空页。
+    func testCategoryPaginationAndDisabledCategory() async throws {
+        let client=try client()
+        StubProtocol.handler={ request in
+            XCTAssertEqual(request.url!.path,"/books/api/mobile/v1/libraries/documents/books")
+            let query=URLComponents(url:request.url!,resolvingAgainstBaseURL:false)!.queryItems!
+            XCTAssertEqual(query.first(where:{$0.name == "offset"})?.value,"30")
+            XCTAssertEqual(query.first(where:{$0.name == "search"})?.value,"notes")
+            return .init(url:request.url!,body:#"{"total":31,"totalNotFiltered":40,"rows":[{"id":1,"uuid":"11111111-1111-4111-8111-111111111111","title":"Notes","authors":"Author"}]}"#)
+        }
+        let page=try await client.categoryBooks(.documents,query:"notes",offset:30)
+        XCTAssertEqual(page.total,31);XCTAssertEqual(page.rows.count,1)
+        StubProtocol.handler={ .init(url:$0.url!,status:404,body:#"{"error":"category_disabled"}"#) }
+        do {_=try await client.categoryBooks(.scores);XCTFail("Disabled category accepted")}
+        catch LibraryReadError.missingBook {} catch {XCTFail("Unexpected error: \(error)")}
+    }
+
     func testConversionRejectsInvalidQueueAndWrongBook() async throws {
         let client = try client()
         StubProtocol.handler = { request in

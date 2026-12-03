@@ -11,6 +11,29 @@ enum BookDownloadState {
 @MainActor
 final class LibraryModel: ObservableObject {
     @Published var search = ""
+    @Published private(set) var categories: [LibraryCategoryCount] = []
+    @Published private(set) var selectedCategory: LibraryCategory = .books
+    @Published private(set) var categoryError: String?
+    private var categoriesAvailable = false
+    private var categoriesLoaded = false
+
+    /// 刷新服务端分类能力；只有旧服务器确实缺少接口时才使用原来的书目接口。
+    func loadCategories() async {
+        do {
+            let value=try await client.libraryCategories()
+            categories=value.categories;categoriesAvailable=true;categoryError=nil
+            if !categories.contains(where:{$0.id == selectedCategory}) { selectCategory(.books) }
+        } catch LibraryReadError.missingBook {
+            categories=[];categoriesAvailable=false;categoryError=nil
+        } catch { if !handleSession(error) { categoryError=error.localizedDescription } }
+        categoriesLoaded=categoryError == nil
+    }
+
+    /// 选择 category 主分类，清除书架、收藏和旧搜索，防止跨类别响应覆盖。
+    func selectCategory(_ category: LibraryCategory) {
+        selectedCategory=category;showingFavorites=false;selectedShelf=nil
+        generation += 1;search="";books=[];total=0;canLoadMore=false;errorMessage=nil
+    }
     @Published private(set) var showingFavorites = false
     @Published private(set) var favorites: [Int: Bool] = [:]
     @Published private(set) var favoriteBusy: Set<Int> = []
@@ -51,8 +74,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var smartLists: [LibraryShelf] = []
     @Published private(set) var shelfError: String?
     @Published private(set) var isLoadingShelves = false
-    var requestKey: String { (showingFavorites ? "favorites" : (selectedShelf?.id ?? "all")) + "\n" + search }
-    var navigationTitle: String { showingFavorites ? L10n.text("My favorites") : (selectedShelf?.title ?? L10n.text("Books")) }
+    var requestKey: String { selectedCategory.rawValue + "\n" + (showingFavorites ? "favorites" : (selectedShelf?.id ?? "all")) + "\n" + search }
+    var navigationTitle: String { showingFavorites ? L10n.text("My favorites") : (selectedShelf?.title ?? selectedCategory.title) }
     var countLabel: String { selectedShelf != nil && canLoadMore ? L10n.format("%lld+ books", Int64(total)) : L10n.books(total) }
 
     /// 切换范围时立即使旧请求失效，防止上一书架响应写进新列表。
@@ -129,6 +152,8 @@ final class LibraryModel: ObservableObject {
     /// 重载第一页或追加下一页；每次新搜索生成独立编号，取消或旧请求不改变新状态。
     /// - Parameter append: true 追加当前查询下一页；false 以当前搜索框内容重新查询。
     func load(append: Bool = false) async {
+        if !categoriesLoaded { await loadCategories() }
+        if let categoryError { errorMessage=categoryError;return }
         if append && (isLoading || !canLoadMore) { return }
         if !append {
             generation += 1
@@ -157,7 +182,10 @@ final class LibraryModel: ObservableObject {
                 followingOffset = page.nextOffset ?? 0
                 more = page.nextOffset != nil
             } else {
-                let page = try await (showingFavorites ? client.favoriteBooks(query: currentQuery, offset: offset) : client.books(query: currentQuery, offset: offset))
+                let page: LibraryPage
+                if showingFavorites { page=try await client.favoriteBooks(query:currentQuery,offset:offset) }
+                else if categoriesAvailable { page=try await client.categoryBooks(selectedCategory,query:currentQuery,offset:offset) }
+                else { page=try await client.books(query:currentQuery,offset:offset) }
                 rows = page.rows
                 pageTotal = page.total
                 followingOffset = offset + rows.count

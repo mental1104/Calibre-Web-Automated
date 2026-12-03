@@ -253,3 +253,9 @@
 "Annotation conflict · local copy kept" = "批註存在衝突，本機副本已保留";
 "Annotations synced" = "批註已同步";
 "Saving annotations locally…" = "正在儲存本機批註…";
+
+/* 服务端统一控制的资料分类。 */
+"Book library" = "書庫";
+"Sheet music" = "曲譜";
+"Comics" = "漫畫";
+"Documents" = "文件";

@@ -495,6 +495,36 @@ public final class LibraryClient {
     }
 
     /// Explicit state makes retries safe: a repeated save cannot toggle a favorite off.
+    /// 读取服务端已启用的资料分类与权限，返回经过标识和计数验证的能力快照。
+    public func libraryCategories() async throws -> LibraryCategories {
+        let value=try JSONDecoder().decode(LibraryCategories.self,from:await favoriteRequest(server.appendingPathComponent("api/mobile/v1/libraries")))
+        guard value.categories.first?.id == .books,
+              Set(value.categories.map(\.id)).count == value.categories.count,
+              value.categories.allSatisfy({$0.count >= 0}) else { throw LibraryReadError.invalidResponse }
+        if let token=value.csrf_token,!token.isEmpty { annotationCSRF=token }
+        return value
+    }
+
+    /// 在 category 范围内搜索 query；offset、limit 控制服务端权限过滤后的分页。
+    public func categoryBooks(_ category: LibraryCategory, query: String = "", offset: Int = 0, limit: Int = 30) async throws -> LibraryPage {
+        guard offset >= 0,(1...100).contains(limit) else { throw LibraryReadError.invalidResponse }
+        var url=URLComponents(url:server.appendingPathComponent("api/mobile/v1/libraries/\(category.rawValue)/books"),resolvingAgainstBaseURL:false)!
+        url.queryItems=[URLQueryItem(name:"search",value:query),URLQueryItem(name:"offset",value:String(offset)),URLQueryItem(name:"limit",value:String(limit))]
+        let page=try JSONDecoder().decode(LibraryPage.self,from:await favoriteRequest(url.url!))
+        guard page.total >= 0,page.totalNotFiltered >= page.total,page.rows.count <= limit,
+              page.rows.allSatisfy({$0.id > 0 && UUID(uuidString:$0.uuid) != nil}) else {throw LibraryReadError.invalidResponse}
+        return page
+    }
+
+    /// 获取 bookID 的分类；传 category 时先刷新令牌，再提交明确的目标类别。
+    public func bookCategory(bookID: Int, category: LibraryCategory? = nil) async throws -> LibraryCategoryAssignment {
+        if category != nil { _=try await libraryCategories() }
+        let body=try category.map { try JSONEncoder().encode(["category":$0.rawValue]) }
+        let value=try JSONDecoder().decode(LibraryCategoryAssignment.self,from:await favoriteRequest(server.appendingPathComponent("api/mobile/v1/books/\(bookID)/category"),body:body))
+        guard value.book_id == bookID else {throw LibraryReadError.invalidResponse}
+        return value
+    }
+
     public func favorite(bookID: Int) async throws -> Bool {
         try await favoriteState(bookID: bookID, value: nil)
     }

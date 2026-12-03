@@ -3,6 +3,43 @@ import UIKit
 import PDFKit
 import LibraryConnection
 
+/// 资料详情的分类入口；仅展示服务端已开启类别，修改沿用服务端编辑权限。
+private struct LibraryCategoryPicker: View {
+    let book: LibraryBook
+    let client: LibraryClient
+    let changed: () async -> Void
+    @State private var assignment: LibraryCategoryAssignment?
+    @State private var choices: [LibraryCategory] = []
+    @State private var error: String?
+    @State private var busy=false
+    /// 从服务端重新核对开关和当前分类；失败保留错误，不能推断为默认分类。
+    private func refresh() async {
+        busy=true;defer{busy=false}
+        do { let capability=try await client.libraryCategories();choices=capability.categories.map(\.id);assignment=try await client.bookCategory(bookID:book.id);error=nil }
+        catch { self.error=error.localizedDescription }
+    }
+    /// 将资料归入 category；仅采用服务器返回值，成功后刷新书库计数和列表。
+    private func move(_ category: LibraryCategory) async {
+        busy=true;defer{busy=false}
+        do {assignment=try await client.bookCategory(bookID:book.id,category:category);error=nil;await changed()}
+        catch {self.error=error.localizedDescription}
+    }
+    /// 显示当前归类、可选目标和网络错误，账号无编辑权限时只读。
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            if let assignment {
+                if assignment.can_edit {
+                    Menu {
+                        ForEach(choices) { category in Button(category.title,systemImage:category.symbol) {Task{await move(category)}}.disabled(category == assignment.category) }
+                    } label: {Label(assignment.category.title,systemImage:assignment.category.symbol)}
+                        .disabled(busy).accessibilityIdentifier("bookCategory")
+                } else {Label(assignment.category.title,systemImage:assignment.category.symbol)}
+            } else if busy {ProgressView()}
+            if let error {Text(error).font(.caption).foregroundStyle(.red);Button(L10n.text("Retry")){Task{await refresh()}}.disabled(busy)}
+        }.task(id:book.id){await refresh()}
+    }
+}
+
 /// 同一书库模型服务 iPhone 单栏与 iPad 双栏，所有功能共享。
 struct LibraryView: View {
     @StateObject private var model: LibraryModel
@@ -17,6 +54,7 @@ struct LibraryView: View {
     private var contentPadding: CGFloat { isPhone ? 16 : 28 }
     @ObservedObject var offline: OfflineLibraryModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
     let account: LibraryAccount
     let onDisconnect: () -> Void
 
@@ -78,6 +116,7 @@ struct LibraryView: View {
             columnVisibility = size.isAccessibilitySize ? .detailOnly : .all
         }
         .task { await model.loadShelves() }
+        .onChange(of:scenePhase) { _,phase in if phase == .active { Task {await model.loadCategories();await model.load()} } }
         .task(id: model.requestKey) {
             do {
                 if !model.search.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
@@ -110,18 +149,21 @@ struct LibraryView: View {
                 LibraryBrand().padding(.top, 16)
                 VStack(alignment: .leading, spacing: 12) {
                     Text(L10n.text("BROWSE")).font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
+                    ForEach(model.categories.isEmpty ? [LibraryCategory.books] : model.categories.map(\.id)) { category in
                     Button {
                         path = []
-                        model.selectShelf(nil)
+                        model.selectCategory(category)
                         model.search = ""
                         compactColumn = .detail
                         showLibraryNavigation = false
                     } label: {
-                        Label(L10n.text("All books"), systemImage: "books.vertical")
+                        Label(category.title, systemImage: category.symbol)
                             .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .foregroundStyle(model.selectedShelf == nil && !model.showingFavorites ? LibraryStyle.accent : .primary)
-                            .background(model.selectedShelf == nil && !model.showingFavorites ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(model.selectedShelf == nil && !model.showingFavorites && model.selectedCategory == category ? LibraryStyle.accent : .primary)
+                            .background(model.selectedShelf == nil && !model.showingFavorites && model.selectedCategory == category ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
+                    }
+                    if let error=model.categoryError { Text(error).font(.caption).foregroundStyle(.red) }
                     Button {
                         path = []
                         model.selectFavorites()
@@ -237,7 +279,7 @@ struct LibraryView: View {
         .background(LibraryStyle.background)
         .accessibilityIdentifier("bookList")
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await model.load() }
+        .refreshable { await model.loadCategories();await model.load() }
     }
 }
 
@@ -494,6 +536,9 @@ struct BookDetailPane: View {
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detailTitle")
             Text(book.authors).font(.title3).foregroundStyle(.secondary)
             AnnotationSyncBadge(context:model.handwritingContext(book))
+            LibraryCategoryPicker(book:book,client:model.conversionClient) {
+                await model.loadCategories();await model.load()
+            }
             if let favorite = model.favorites[book.id] {
                 Button(L10n.text(favorite ? "Remove favorite" : "Add favorite"), systemImage: favorite ? "heart.fill" : "heart") {
                     Task { await model.toggleFavorite(book) }

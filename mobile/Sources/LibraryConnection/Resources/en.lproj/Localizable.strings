@@ -253,3 +253,9 @@
 "Annotation conflict · local copy kept" = "Annotation conflict · local copy kept";
 "Annotations synced" = "Annotations synced";
 "Saving annotations locally…" = "Saving annotations locally…";
+
+/* 服务端统一控制的资料分类。 */
+"Book library" = "Book library";
+"Sheet music" = "Sheet music";
+"Comics" = "Comics";
+"Documents" = "Documents";

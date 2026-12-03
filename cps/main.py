@@ -79,6 +79,8 @@ def main():
     app.register_blueprint(create_mobile_conversions())
     from .favorites import create_blueprint as create_favorites
     app.register_blueprint(create_favorites())
+    from .library_categories import create_blueprint as create_library_categories
+    app.register_blueprint(create_library_categories())
     from .reading_progress import create_blueprint as create_reading_progress
     app.register_blueprint(create_reading_progress())
     app.register_blueprint(opds)

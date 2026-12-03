@@ -636,6 +636,12 @@
 
                         <h2 id="title">{{ entry.title }}</h2>
                         <div data-annotation-book="{{ entry.id }}" role="status" hidden></div>
+                        {% if library_categories %}
+                        <div data-category-book="{{ url_for('library_categories.assignment', book_id=entry.id) }}" data-category-config="{{ url_for('library_categories.configuration') }}">
+                          <label for="book-category">资料类别</label> <select id="book-category" class="form-control" style="width:auto;display:inline-block" disabled></select>
+                          <small role="status"></small>
+                        </div>
+                        {% endif %}
                         <p class="author">
                             {% for author in entry.ordered_authors %}
                                 <a href="{{ url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id ) }}">{{ author.name.replace('|',',') }}</a>
