@@ -11,7 +11,7 @@ struct PDFAnnotationContext {
     let client: LibraryClient?
 }
 
-/// Solid pen geometry is exported as filled variable-width outlines, clipped by PencilKit's visible mask.
+/// Export PencilKit's rendered ink and eraser mask, including translucent marker and pencil texture.
 enum HandwritingSVG {
     static func number(_ value: CGFloat) -> String { String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), Double(value)) }
     static func path(_ path: CGPath) -> String {
@@ -35,7 +35,7 @@ enum HandwritingSVG {
     static func export(_ drawing: PKDrawing, geometry: PDFPageGeometry) throws -> String {
         var body = ""
         for stroke in drawing.strokes {
-            guard stroke.ink.inkType == .pen else { throw PDFAnnotationError.invalidResponse }
+            guard [.pen, .pencil, .marker].contains(stroke.ink.inkType) else { throw PDFAnnotationError.invalidResponse }
             body += try autoreleasepool { try vectorStroke(stroke, geometry: geometry) }
             guard body.utf8.count <= 3_990_000 else { throw PDFAnnotationError.invalidResponse }
         }
@@ -60,25 +60,28 @@ enum HandwritingSVG {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
         guard stroke.ink.color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).getRed(&r, green: &g, blue: &b, alpha: &alpha) else { throw PDFAnnotationError.invalidResponse }
         let color = String(format: "#%02x%02x%02x", Int(r*255), Int(g*255), Int(b*255))
-        let threshold = max(1, Int(alpha*127))
-        struct Span: Hashable { let left: Int; let right: Int }
+        // Alpha belongs to the rendered pixel, not just the ink color. Thresholding a
+        // marker against the color alpha can discard its entire translucent stroke.
+        func opacity(_ row: Int, _ column: Int) -> Int { (Int(pixels[(row*width+column)*4+3])+8)/17 }
+        struct Span: Hashable { let left: Int; let right: Int; let opacity: Int }
         var active: [Span: (row: Int, count: Int)] = [:]
-        var commands: [String] = []
+        var commands: [Int: [String]] = [:]
         func emit(_ span: Span, _ run: (row: Int, count: Int)) {
             let x = rect.minX + CGFloat(span.left)*rect.width/CGFloat(width)
             let y = rect.minY + CGFloat(run.row)*rect.height/CGFloat(height)
             let w = CGFloat(span.right-span.left)*rect.width/CGFloat(width)
             let h = CGFloat(run.count)*rect.height/CGFloat(height)
-            commands.append("M\(number(x)) \(number(y))h\(number(w))v\(number(h))h-\(number(w))Z")
+            commands[span.opacity, default: []].append("M\(number(x)) \(number(y))h\(number(w))v\(number(h))h-\(number(w))Z")
         }
         for row in 0..<height {
             var spans = Set<Span>()
             var column = 0
             while column < width {
-                if Int(pixels[(row*width+column)*4+3]) < threshold { column += 1; continue }
+                let level = opacity(row, column)
+                if level == 0 { column += 1; continue }
                 let first = column
-                while column < width && Int(pixels[(row*width+column)*4+3]) >= threshold { column += 1 }
-                spans.insert(Span(left: first, right: column))
+                while column < width && opacity(row, column) == level { column += 1 }
+                spans.insert(Span(left: first, right: column, opacity: level))
             }
             for span in Array(active.keys) where !spans.contains(span) {
                 emit(span, active.removeValue(forKey: span)!)
@@ -89,7 +92,9 @@ enum HandwritingSVG {
             }
         }
         for (span,run) in active { emit(span,run) }
-        return "<path fill=\"\(color)\" fill-opacity=\"\(number(alpha))\" d=\"\(commands.joined(separator: " "))\"/>"
+        return commands.keys.sorted().map { level in
+            "<path fill=\"\(color)\" fill-opacity=\"\(number(CGFloat(level)/15))\" d=\"\(commands[level]!.joined(separator: " "))\"/>"
+        }.joined()
     }
 
 }
@@ -107,8 +112,15 @@ struct LocalHandwriting: Codable {
 /// 管理本机手写快照、不可变待传请求及云端版本；同步不修改 PDF 原件。
 @MainActor
 final class PDFHandwritingModel: ObservableObject {
+    enum Ink: String, CaseIterable, Identifiable {
+        case pen = "Pen", pencil = "Pencil", marker = "Highlighter"
+        var id: Self { self }
+        var type: PKInkingTool.InkType { switch self { case .pen: .pen; case .pencil: .pencil; case .marker: .marker } }
+    }
     @Published var editing = false
     @Published var erasing = false
+    @Published var ink: Ink = .pen
+    @Published var ruler = false
     @Published var color = Color.red
     @Published var width = 3.0
     @Published private(set) var ready = false
@@ -137,7 +149,7 @@ final class PDFHandwritingModel: ObservableObject {
     init(document: PDFDocument, file: URL, context: PDFAnnotationContext?) {
         self.document = document; self.file = file; self.context = context
     }
-    var tool: PKTool { erasing ? PKEraserTool(.bitmap) : PKInkingTool(.pen, color: UIColor(color), width: width) }
+    var tool: PKTool { erasing ? PKEraserTool(.bitmap) : PKInkingTool(ink.type, color: UIColor(color), width: ink == .marker ? width*4 : width) }
     var canSync: Bool { context?.client != nil && ready && !busy }
     func geometry(_ index: Int) -> PDFPageGeometry {
         let page = document.page(at: index)!
@@ -439,6 +451,7 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
         if overlay.canvas.drawing != drawing { overlay.canvas.drawing = drawing }
         overlay.setWebItems(model.webPages[page]?.items ?? [])
         overlay.canvas.tool = model.tool
+        overlay.canvas.isRulerActive = model.editing && model.ruler
         overlay.canvas.isAccessibilityElement = model.editing
         overlay.canvas.accessibilityElementsHidden = !model.editing
         overlay.canvas.accessibilityValue = L10n.format("%lld strokes",Int64(drawing.strokes.count))
@@ -451,6 +464,7 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
     }
     func update() { for (page, overlay) in overlays { configure(overlay, page: page) } }
     #if DEBUG
+    var rulerIsActive: Bool { !overlays.isEmpty && overlays.values.allSatisfy { $0.canvas.isRulerActive } }
     func receivesInput(_ index: Int) -> Bool {
         guard let overlay = overlays[index], let view = overlay.pdfView else { return false }
         let center = CGPoint(x: overlay.geometry.width/2, y: overlay.geometry.height/2)
@@ -530,6 +544,26 @@ enum HandwritingDeviceCheck {
             checks["annotations.archiveRoundTripEquality"] = drawing == (try PKDrawing(data:drawing.dataRepresentation()))
             checks["annotations.editableRestore"] = restored.drawing(0).strokes.count == 1 && restored.drawing(0).strokes[0].mask != nil
             checks["annotations.pageIsolation"] = restored.drawing(1).strokes.isEmpty
+            let marker = PKStroke(ink: PKInk(.marker,color:UIColor.yellow.withAlphaComponent(0.35)),path:PKStrokePath(controlPoints:points,creationDate:Date()))
+            let pencil = PKStroke(ink: PKInk(.pencil,color:.blue),path:PKStrokePath(controlPoints:points,creationDate:Date()))
+            let mixed = PKDrawing(strokes:[marker,pencil])
+            let markerSVG = try HandwritingSVG.export(PKDrawing(strokes:[marker]),geometry:geometry)
+            let pencilSVG = try HandwritingSVG.export(PKDrawing(strokes:[pencil]),geometry:geometry)
+            try Data(markerSVG.utf8).write(to:root.appendingPathComponent("marker.svg"),options:.atomic)
+            try Data(pencilSVG.utf8).write(to:root.appendingPathComponent("pencil.svg"),options:.atomic)
+            try PKDrawing(strokes:[marker]).image(from:CGRect(x:0,y:0,width:geometry.width,height:geometry.height),scale:1).pngData()!.write(to:root.appendingPathComponent("marker.png"))
+            try PKDrawing(strokes:[pencil]).image(from:CGRect(x:0,y:0,width:geometry.width,height:geometry.height),scale:1).pngData()!.write(to:root.appendingPathComponent("pencil.png"))
+            checks["annotations.translucentMarkerExport"] = markerSVG.contains("<path") && !markerSVG.contains("fill-opacity=\"1.0000\"")
+            checks["annotations.pencilTextureExport"] = pencilSVG.contains("<path") && pencilSVG.contains("fill-opacity")
+            restored.changed(mixed,page:1);restored.flush()
+            let mixedRestore = PDFHandwritingModel(document:document,file:file,context:context)
+            await mixedRestore.start()
+            checks["annotations.additionalInksRestore"] = mixedRestore.drawing(1).strokes.map(\.ink.inkType) == [.marker,.pencil]
+            restored.ink = .marker
+            checks["annotations.markerTool"] = (restored.tool as? PKInkingTool)?.inkType == .marker
+            restored.ink = .pencil
+            checks["annotations.pencilTool"] = (restored.tool as? PKInkingTool)?.inkType == .pencil
+            restored.ink = .pen
             if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
                let host = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?.view {
                 let view = ReadingPDFView(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
@@ -543,6 +577,10 @@ enum HandwritingDeviceCheck {
                 await settle()
                 checks["annotations.portraitAlignment"] = (provider.alignmentError(0) ?? 999) < 0.5
                 restored.editing = true; view.isInMarkupMode = true; provider.update()
+                restored.ruler = true; provider.update()
+                checks["annotations.rulerEnabled"] = provider.rulerIsActive
+                restored.ruler = false; provider.update()
+                checks["annotations.rulerDisabled"] = !provider.rulerIsActive
                 await settle()
                 checks["annotations.markupReceivesInput"] = provider.receivesInput(0)
                 restored.editing = false; view.isInMarkupMode = false; provider.update()

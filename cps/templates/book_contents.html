@@ -1,0 +1,38 @@
+{% extends "layout.html" %}
+{% block body %}
+<style>
+  #contents-editor .contents-actions {position:sticky;top:64px;z-index:5;display:flex;gap:12px;flex-wrap:wrap;padding:12px;background:#202b36;border-radius:8px;margin-bottom:16px;}
+  @media(max-width:650px) {
+    #contents-table thead {display:none;}
+    #contents-table,#contents-rows {display:block;}
+    #contents-rows tr {display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #8193a455;border-radius:10px;padding:12px;margin-bottom:12px;}
+    #contents-rows td {display:flex;flex-direction:column;gap:6px;min-width:0;padding:0;border:0;}
+    #contents-rows td[hidden] {display:none;}
+    #contents-rows td:first-child,#contents-rows td:nth-child(4),#contents-rows td:nth-child(5) {grid-column:1 / -1;}
+    #contents-rows td::before {content:attr(data-label);font-size:14px;opacity:.8;}
+    #contents-rows td input,#contents-rows td select {width:100% !important;box-sizing:border-box;}
+    #contents-editor .contents-actions {top:60px;gap:8px;}
+  }
+</style>
+<main id="contents-editor" data-url="{{ url_for('book_contents.contents', book_id=book_id) }}" data-owner="{{ current_user.id }}" style="max-width:1200px;margin:auto;padding:16px;">
+  <a href="{{ url_for('web.show_book', book_id=book_id) }}">返回书籍</a>
+  <h1>制作与同步目录</h1><p>{{ book_title }}</p>
+  <p>支持 PDF 和 EPUB。编辑章节标题、层级和各格式的跳转位置；扫描版会尝试匹配相同页面，未匹配的位置需手动选择。</p>
+  <p>保存会更新这本书的所有现有格式，并保留原文件备份。已下载的离线副本需重新下载；旧文件的批注仍保留在原版本。</p>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p id="contents-status" role="status" aria-live="polite">正在读取目录和核对页面…</p>
+  <div class="contents-actions">
+    <button class="btn btn-default" id="contents-add" disabled>添加章节</button>
+    <button class="btn btn-primary" id="contents-save" disabled>备份并同步目录</button>
+    <button class="btn btn-default" id="contents-reload">重新读取</button>
+  </div>
+  <div style="overflow-x:auto;">
+    <table class="table" id="contents-table" hidden>
+      <thead><tr><th>章节标题</th><th>层级</th><th data-pdf>PDF 页码</th><th data-epub>EPUB 跳转位置</th><th>操作</th></tr></thead>
+      <tbody id="contents-rows"></tbody>
+    </table>
+  </div>
+  <p id="contents-result" role="status"></p>
+</main>
+{% endblock %}
+{% block js %}<script src="{{ url_for('static', filename='js/book-contents.js') }}"></script>{% endblock %}

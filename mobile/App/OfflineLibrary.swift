@@ -547,6 +547,15 @@ struct LibraryPDFReader: View {
         .tint(LibraryStyle.accent).preferredColorScheme(.dark)
     }
     @ViewBuilder private var drawingControls: some View {
+        HStack {
+            Picker(L10n.text("Drawing tool"),selection:$handwriting.ink) {
+                ForEach(PDFHandwritingModel.Ink.allCases) { Text(L10n.text($0.rawValue)).tag($0) }
+            }.pickerStyle(.menu).accessibilityIdentifier("pdfInkTool")
+                .onChange(of:handwriting.ink) { _,_ in handwriting.erasing=false }
+            Toggle(isOn:$handwriting.ruler) { Label(L10n.text("Ruler"),systemImage:"ruler") }
+                .toggleStyle(.button).accessibilityIdentifier("pdfRuler")
+            Spacer()
+        }
         if isPhone {
             VStack(spacing:10) {
                 HStack {

@@ -496,6 +496,9 @@
                         </div>
                         {% endif %}{% endif %}
                         <div class="book-detail-actions">
+                            {% if current_user.role_edit() or current_user.role_admin() %}
+                            <a class="btn btn-default" href="{{ url_for('book_contents.editor', book_id=entry.id) }}" style="margin-bottom:12px;">制作与同步目录</a>
+                            {% endif %}
                             <div class="book-action-bar" role="toolbar">
                                 <div class="action-group" role="group" aria-label="Primary actions">
                                     {% if current_user.role_download() and entry.data|length %}
