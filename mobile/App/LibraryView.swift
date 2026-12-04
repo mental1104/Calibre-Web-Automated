@@ -8,6 +8,7 @@ private struct LibraryCategoryPicker: View {
     let book: LibraryBook
     let client: LibraryClient
     let changed: () async -> Void
+    var cached:(() async -> LibraryCategoryAssignment?)? = nil
     @State private var assignment: LibraryCategoryAssignment?
     @State private var choices: [LibraryCategory] = []
     @State private var error: String?
@@ -15,6 +16,8 @@ private struct LibraryCategoryPicker: View {
     /// 从服务端重新核对开关和当前分类；失败保留错误，不能推断为默认分类。
     private func refresh() async {
         busy=true;defer{busy=false}
+        if let cached {assignment=await cached()}
+        if !client.hasAuthenticatedSession {return}
         do { let capability=try await client.libraryCategories();choices=capability.categories.map(\.id);assignment=try await client.bookCategory(bookID:book.id);error=nil }
         catch { self.error=error.localizedDescription }
     }
@@ -124,6 +127,7 @@ struct LibraryView: View {
             }
         }
         .onChange(of:scenePhase) { _,phase in if phase == .active { Task {await model.loadCategories();await model.load()} } }
+        .onReceive(NotificationCenter.default.publisher(for:.libraryConnectionReady)) { _ in Task {await model.synchronizeMetadata(force:true)} }
         .task(id: model.requestKey) {
             do {
                 if !model.search.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
@@ -254,6 +258,15 @@ struct LibraryView: View {
                         Text(model.countLabel).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+                if model.isSynchronizing || model.localStatus != nil {
+                    HStack {
+                        if model.isSynchronizing {ProgressView().controlSize(.small)}
+                        Text(model.localStatus ?? L10n.text("Synchronizing library metadata…")).font(.caption).foregroundStyle(.secondary)
+                        if let date=model.lastSynchronized {Text(date,style:.relative).font(.caption).foregroundStyle(.secondary)}
+                        Spacer()
+                        Button(L10n.text("Sync library")) {Task{await model.synchronizeMetadata(force:true)}}.disabled(model.isSynchronizing)
+                    }.padding(.vertical,8).accessibilityIdentifier("localLibraryStatus")
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 260 : (isPhone ? 128 : 156),
                                                      maximum: typeSize.isAccessibilitySize ? 480 : 220), spacing: isPhone ? 16 : 24)],
                           alignment: .leading, spacing: isPhone ? 20 : 28) {
@@ -286,7 +299,7 @@ struct LibraryView: View {
         .background(LibraryStyle.background)
         .accessibilityIdentifier("bookList")
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await model.loadCategories();await model.load() }
+        .refreshable {await model.synchronizeMetadata(force:true);await model.loadCategories();await model.load()}
     }
 }
 
@@ -340,7 +353,7 @@ private struct BookCover: View {
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(LibraryStyle.border, lineWidth: 1) }
             .shadow(color: .black.opacity(0.25), radius: 12, x: 0, y: 6)
             .accessibilityHidden(true)
-            .task(id: book.id) {
+            .task(id: "\(book.uuid)|\(model.coverGeneration[book.id,default:0])") {
                 image = nil
                 if let data = await model.cover(id: book.id), !Task.isCancelled { image = UIImage(data: data) }
             }
@@ -547,9 +560,9 @@ struct BookDetailPane: View {
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detailTitle")
             Text(book.authors).font(.title3).foregroundStyle(.secondary)
             AnnotationSyncBadge(context:model.handwritingContext(book))
-            LibraryCategoryPicker(book:book,client:model.conversionClient) {
-                await model.loadCategories();await model.load()
-            }
+            LibraryCategoryPicker(book:book,client:model.conversionClient,changed: {
+                await model.synchronizeMetadata(force:true);await model.loadCategories();await model.load()
+            },cached:{await model.cachedAssignment(book)})
             if let favorite = model.favorites[book.id] {
                 Button(L10n.text(favorite ? "Remove favorite" : "Add favorite"), systemImage: favorite ? "heart.fill" : "heart") {
                     Task { await model.toggleFavorite(book) }

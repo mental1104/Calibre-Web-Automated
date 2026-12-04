@@ -24,6 +24,7 @@ struct LoginView: View {
             } else { loginForm }
         }
         .task { if !previewForTesting { await model.start() } }
+        .onReceive(NotificationCenter.default.publisher(for:.libraryReconnectRequested)) { _ in Task {await model.retrySavedSignIn()} }
         .alert(L10n.text("Login information"), isPresented: Binding(get: { model.credentialWarning != nil }, set: { if !$0 { model.credentialWarning = nil } })) {
             Button(L10n.text("OK")) { model.credentialWarning = nil }
         } message: { Text(model.credentialWarning ?? "") }

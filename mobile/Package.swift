@@ -8,7 +8,8 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v13)],
     products: [.library(name: "LibraryConnection", targets: ["LibraryConnection"])],
     targets: [
-        .target(name: "LibraryConnection", resources: [.process("Resources/en.lproj"), .process("Resources/zh-Hans.lproj"), .process("Resources/zh-Hant.lproj"), .copy("Resources/EPUBReader")]),
+        .systemLibrary(name: "CSQLite"),
+        .target(name: "LibraryConnection", dependencies: ["CSQLite"], resources: [.process("Resources/en.lproj"), .process("Resources/zh-Hans.lproj"), .process("Resources/zh-Hant.lproj"), .copy("Resources/EPUBReader")]),
         .testTarget(name: "LibraryConnectionTests", dependencies: ["LibraryConnection"])
     ]
 )

@@ -4,8 +4,8 @@ import FoundationXML
 #endif
 
 /// 普通书架与按服务端规则动态计算的智能列表使用不同稳定标识。
-public struct LibraryShelf: Identifiable, Hashable, Sendable {
-    public enum Kind: String, Sendable { case shelf, magicshelf }
+public struct LibraryShelf: Identifiable, Hashable, Sendable, Codable {
+    public enum Kind: String, Sendable, Codable { case shelf, magicshelf }
     public let number: Int
     public let title: String
     public let kind: Kind

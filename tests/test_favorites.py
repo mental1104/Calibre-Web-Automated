@@ -54,6 +54,15 @@ def test_account_library_visibility_and_reused_book_id(setup):
     assert client.get('/api/mobile/v1/favorites').status_code == 401
 
 
+def test_offline_write_cannot_target_a_reused_numeric_id(setup):
+    client,_,_,books,path=setup
+    url='/api/mobile/v1/books/1/favorite'
+    assert client.put(url,json={'favorite':True,'book_uuid':'uuid-a'}).status_code==200
+    books[1]='replacement'
+    assert client.put(url,json={'favorite':True,'book_uuid':'uuid-a'}).status_code==409
+    assert client.get(url).json['favorite'] is False
+
+
 @pytest.mark.parametrize('body', [None, {}, {'favorite': 'true'}, {'favorite': 1}, {'favorite': True, 'owner': 2}])
 def test_invalid_write_does_not_change_state(setup, body):
     client, *_ = setup

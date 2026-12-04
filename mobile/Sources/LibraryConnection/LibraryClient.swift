@@ -79,6 +79,13 @@ public final class LibraryClient {
     // Companion 端点独立要求 Basic，Cookie 不能代替。仅在本对象内存中保存，断开时清除。
     private var companionAuthorization: String?
     private var annotationCSRF: String?
+    public var hasAuthenticatedSession: Bool {companionAuthorization != nil}
+
+    public func librarySnapshot() async throws -> LibrarySnapshot {
+        let value=try JSONDecoder().decode(LibrarySnapshot.self,from:await favoriteRequest(server.appendingPathComponent("api/mobile/v1/library-snapshot")))
+        try value.validate()
+        return value
+    }
 
     /// 校验服务地址并创建不落盘的独立 Cookie 会话。
     /// - Parameter address: HTTPS 根地址，可包含反向代理路径前缀。
@@ -551,6 +558,10 @@ public final class LibraryClient {
 
     public func setFavorite(bookID: Int, favorite: Bool) async throws -> Bool {
         try await favoriteState(bookID: bookID, value: favorite)
+    }
+    public func setFavorite(book:LibraryBook,favorite:Bool) async throws {
+        struct Request:Encodable {let favorite:Bool;let book_uuid:String}
+        _ = try await favoriteRequest(server.appendingPathComponent("api/mobile/v1/books/\(book.id)/favorite"),body:JSONEncoder().encode(Request(favorite:favorite,book_uuid:book.uuid)))
     }
 
     /// 返回 category 域内匹配 query 的收藏，offset/limit 控制分页；默认书库，服务端再次核对域和权限。

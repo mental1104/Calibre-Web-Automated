@@ -63,8 +63,10 @@ def build_blueprint(identity, resolve, listing, database, library):
         scope = library()
         if request.method == 'PUT':
             payload = request.get_json(silent=True)
-            if not isinstance(payload, dict) or set(payload) != {'favorite'} or type(payload['favorite']) is not bool:
+            if not isinstance(payload, dict) or set(payload) not in ({'favorite'},{'favorite','book_uuid'}) or type(payload['favorite']) is not bool:
                 return jsonify(error='invalid_favorite'), 400
+            if 'book_uuid' in payload and payload['book_uuid'] != book:
+                return jsonify(error='book_changed'),409
             store.set(owner, scope, book, payload['favorite'])
         return jsonify(book_id=book_id, favorite=book in store.books(owner, scope))
 

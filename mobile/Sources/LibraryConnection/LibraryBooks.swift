@@ -42,7 +42,7 @@ public struct LibraryPage: Decodable {
 }
 
 /// 电子书的一个实际格式；大小缺失时保持 nil，不虚构零字节文件。
-public struct LibraryFormat: Identifiable, Equatable {
+public struct LibraryFormat: Identifiable, Equatable, Codable, Sendable {
     public let name: String
     public let bytes: Int64?
     /// 使用大写格式名称作为详情列表的稳定标识。
@@ -50,7 +50,7 @@ public struct LibraryFormat: Identifiable, Equatable {
 }
 
 /// Companion 元数据适配后的详情；系列信息由原始列表保留，避免该接口固定 null 丢失系列。
-public struct LibraryBookDetail {
+public struct LibraryBookDetail: Codable, Sendable {
     public let book: LibraryBook
     public let description: String
     public let publishers: [String]

@@ -21,13 +21,13 @@ public enum LibraryCategory: String, Codable, CaseIterable, Identifiable, Sendab
 }
 
 /// 服务端启用的一个类别及当前账号可见数量，隐藏类别不会出现在数组中。
-public struct LibraryCategoryCount: Decodable, Identifiable, Sendable {
+public struct LibraryCategoryCount: Codable, Identifiable, Sendable {
     public let id: LibraryCategory
     public let count: Int
 }
 
 /// 一次服务器能力快照；编辑权限和开关以服务器为准，客户端不自行开启类别。
-public struct LibraryCategories: Decodable, Sendable {
+public struct LibraryCategories: Codable, Sendable {
     public let categories: [LibraryCategoryCount]
     public let can_edit: Bool
     public let can_admin: Bool
@@ -39,4 +39,5 @@ public struct LibraryCategoryAssignment: Decodable, Sendable {
     public let book_id: Int
     public let category: LibraryCategory
     public let can_edit: Bool
+    public init(bookID:Int,category:LibraryCategory,canEdit:Bool){book_id=bookID;self.category=category;can_edit=canEdit}
 }

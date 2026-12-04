@@ -61,6 +61,7 @@ final class LoginModel: ObservableObject {
     private var didStart = false
     private let keychain: LoginKeychain
     private let remembersLogin: Bool
+    private var connectionAddress:String?
 
     init() {
         #if DEBUG
@@ -102,6 +103,7 @@ final class LoginModel: ObservableObject {
         #endif
         await restoreAndSignIn()
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--live-index-check"),let account {Task {await OfflineIndexDeviceCheck.verifyCurrent(account)}}
         if ProcessInfo.processInfo.arguments.contains("--ui-annotation-service-check") { await verifyAnnotationService() }
         if ProcessInfo.processInfo.arguments.contains("--live-epub-curl-check"), let client, let account {
             Task { await EPUBPageCurlDeviceCheck.run(client:client,account:account) }
@@ -194,6 +196,8 @@ final class LoginModel: ObservableObject {
 
     /// 不记录任何凭据或响应正文；跨真实进程重启验证保存、恢复、断网保留和清除。
     private func runDeviceCheck() async {
+        if ProcessInfo.processInfo.arguments.contains("--ui-local-index-check") {await OfflineIndexDeviceCheck.run();return}
+        if ProcessInfo.processInfo.arguments.contains("--ui-handwriting-latency-check") {await HandwritingLatencyDeviceCheck.run();return}
         if ProcessInfo.processInfo.arguments.contains("--ui-annotation-autosync-check") {
             await AnnotationAutosyncDeviceCheck.run();return
         }
@@ -322,7 +326,20 @@ final class LoginModel: ObservableObject {
         address = saved.address
         username = saved.username
         password = saved.password
+        if let url=URL(string:saved.address),
+           let index=try? LocalLibraryStore(file:LocalLibraryStore.location(server:url,username:saved.username)),
+           let state=try? await index.state(),let connection=try? makeConnection(saved.address) {
+            client=connection;connectionAddress=saved.address
+            account=LibraryAccount(server:url,username:saved.username,bookCount:state.count)
+        }
         await signIn()
+    }
+
+    private func makeConnection(_ address:String) throws -> LibraryClient {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-library-fixture") {return try LibraryClient(address:address,testProtocol:LibraryUITestProtocol.self)}
+        #endif
+        return try LibraryClient(address:address)
     }
 
     /// 网络恢复后无需重输密码；明确选择已保存账号再重新连接。
@@ -347,13 +364,10 @@ final class LoginModel: ObservableObject {
         defer { isSigningIn = false; password = "" }
         do {
             let connection: LibraryClient
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--ui-library-fixture") {
-                connection = try LibraryClient(address: address, testProtocol: LibraryUITestProtocol.self)
-            } else { connection = try LibraryClient(address: address) }
-            #else
-            connection = try LibraryClient(address: address)
-            #endif
+            if let existing=client,connectionAddress==address {connection=existing}
+            else {
+                connection=try makeConnection(address)
+            }
             let result = try await connection.signIn(username: username, password: password)
             try Task.checkCancellation()
             if remembersLogin {
@@ -365,12 +379,15 @@ final class LoginModel: ObservableObject {
             }
             client = connection
             account = result
+            connectionAddress=result.server.absoluteString
+            NotificationCenter.default.post(name:.libraryConnectionReady,object:nil)
         } catch is CancellationError {
             // 关闭或取消页面时不将取消显示为账号错误。
         } catch {
             if remembersLogin, (error as? LoginError) == .rejected {
                 do { try keychain.clear(); savedLoginAvailable = false }
                 catch { credentialWarning = L10n.text("Saved login information could not be removed.") }
+                clearSession()
             }
             errorMessage = (error as? LoginError)?.errorDescription ?? L10n.text("Could not connect. Check the server address and your network.")
         }
@@ -388,6 +405,7 @@ final class LoginModel: ObservableObject {
     private func clearSession() {
         client?.disconnect()
         client = nil
+        connectionAddress=nil
         account = nil
         password = ""
         errorMessage = nil

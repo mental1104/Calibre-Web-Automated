@@ -36,8 +36,8 @@ final class PDFReadingController: ObservableObject {
         }
         if let context, !digest.isEmpty, pageCount > 0 {
             let sync=ReadingProgressSync(context:context,format:"PDF",version:digest)
-            let fallback=restoredLocation.map { ReadingLocator(page:$0.page,pageCount:pageCount,x:$0.x,y:$0.y) }
-            if let anchor=await sync.start(fallback:fallback), anchor.page_count == pageCount,
+            let fallback=restoredLocation.map { ReadingLocator(page:$0.page,pageCount:pageCount,x:$0.x,y:$0.y) } ?? ReadingLocator(page:0,pageCount:pageCount,x:0.5,y:1)
+            if let anchor=sync.openLocally(fallback:fallback), anchor.page_count == pageCount,
                let page=anchor.page, let x=anchor.x, let y=anchor.y {
                 restoredLocation=PDFReadingLocation(page:page,x:x,y:y);currentPage=page+1
             }
@@ -128,7 +128,7 @@ final class ReadingPDFView: PDFView {
             if let scroll=node as? UIScrollView {
                 let key=ObjectIdentifier(scroll)
                 if fingerScrollDefaults[key] == nil { fingerScrollDefaults[key]=(scroll,scroll.panGestureRecognizer.minimumNumberOfTouches) }
-                scroll.panGestureRecognizer.minimumNumberOfTouches=2
+                if scroll.panGestureRecognizer.minimumNumberOfTouches != 2 {scroll.panGestureRecognizer.minimumNumberOfTouches=2}
             }
             for child in node.subviews { visit(child) }
         }

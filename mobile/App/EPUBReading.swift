@@ -47,6 +47,7 @@ final class EPUBReadingModel: ObservableObject {
     private var annotationsReady=false
     private var syncKey: String?
     private var synchronization: Task<Void,Never>?
+    private var synchronizeAgain=false
     var didSynchronize: ((Any)->Void)?
     init(file: URL, context: PDFAnnotationContext, preferences:UserDefaults = .standard) {
         self.file=file;self.context=context;self.preferences=preferences
@@ -60,7 +61,7 @@ final class EPUBReadingModel: ObservableObject {
         try await prepareAnnotations()
         let sync=ReadingProgressSync(context:context,format:"EPUB",version:version)
         let fallback=position.map { ReadingLocator(cfi:$0) }
-        resumedPosition=await sync.start(fallback:fallback)?.cfi
+        resumedPosition=sync.openLocally(fallback:fallback)?.cfi
         progressSync=sync
         opened=true
     }
@@ -93,19 +94,27 @@ final class EPUBReadingModel: ObservableObject {
     }
     /// 原子保存 items 草稿后立即同步；已有未知结果的上传保持原请求编号。
     func save(_ items: [EPUBHighlight]) async throws -> Any {
+        _=try saveLocally(items,startSync:false)
+        return await synchronize()
+    }
+    func saveLocally(_ items:[EPUBHighlight],startSync:Bool=true) throws -> Any {
         guard items.count <= 2000, items.allSatisfy(\.isValid), Set(items.map(\.id)).count==items.count else { throw EPUBHighlightError.invalidResponse }
         var next=local;next.items=items;next.dirty=true;next.mutation=UUID().uuidString
         try JSONEncoder().encode(next).write(to:stateFile,options:.atomic)
         local=next
         AnnotationSyncCenter.shared.edited(syncKey)
-        return await synchronize()
+        if startSync {Task { _=await synchronize() }}
+        return try value(pending:true)
     }
     /// 返回最新本地快照，并等待同一个串行上传任务；网络失败由持久队列恢复。
     func synchronize() async -> Any {
-        if let synchronization { await synchronization.value;return (try? value()) ?? [:] }
+        if let synchronization {synchronizeAgain=true;await synchronization.value;return (try? value()) ?? [:]}
         guard context.client != nil,annotationsReady else{return (try? value(pending:true)) ?? [:]}
-        let task=Task { await self.performSync() }
-        synchronization=task;await task.value;synchronization=nil
+        let task=Task {
+            defer{self.synchronization=nil}
+            repeat {self.synchronizeAgain=false;await self.performSync()} while self.synchronizeAgain
+        }
+        synchronization=task;await task.value
         let result=(try? value(pending:errorMessage != nil)) ?? [:];didSynchronize?(result);return result
     }
     /// 逐个确认不可变请求；确认期间的新编辑留在 local 中继续排队，不被旧响应覆盖。
@@ -286,6 +295,7 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
         let model: EPUBReadingModel
         weak var view: WKWebView?
         weak var host:EPUBPageCurlHost?
+        private var pendingPosition:String?
         init(_ model: EPUBReadingModel){self.model=model}
         func webView(_ webView: WKWebView,decidePolicyFor action: WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
             let url=action.request.url
@@ -298,9 +308,9 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
                     let asset=webView.url
                     try await model.prepare()
                     guard webView.url==asset else{return}
-                    model.progressSync?.restore={ [weak webView] location in
-                        guard let cfi=location.cfi, let data=try? JSONEncoder().encode(cfi) else { return }
-                        webView?.evaluateJavaScript("window.epubRendition.display(\(String(decoding:data,as:UTF8.self)))",completionHandler:nil)
+                    model.progressSync?.restore={ [weak self] location in
+                        guard let cfi=location.cfi else{return}
+                        self?.restorePosition(cfi)
                     }
                     let size=try model.file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
                     guard size>0,size<50_000_000 else{throw EPUBHighlightError.invalidResponse}
@@ -312,7 +322,7 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
         }
         func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage){
             guard message.frameInfo.isMainFrame,let body=message.body as? [String:Any],let action=body["action"] as? String,let id=body["id"] as? Int else{return}
-            if action=="ready"{model.ready=true;host?.ready();return}
+            if action=="ready"{model.ready=true;host?.ready();if let pendingPosition{self.pendingPosition=nil;restorePosition(pendingPosition)};return}
             if action=="error"{model.errorMessage=L10n.text("Could not open this EPUB or its highlights.");return}
             if action=="position",let position=body["value"] as? String{model.savePosition(position);host?.relocated(position);return}
             if action=="readingProgress",let value=body["value"] as? [String:Any],let cfi=value["cfi"] as? String {
@@ -324,9 +334,10 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
             Task { @MainActor in
                 do {
                     let value:Any
-                    if action=="load" || action=="sync" { value=await model.synchronize() }
+                    if action=="load" {value=try model.value(pending:true);Task{_=await model.synchronize()}}
+                    else if action=="sync" { value=await model.synchronize() }
                     else if action=="save",let raw=body["value"] as? [String:Any],let items=raw["items"] {
-                        value=try await model.save(JSONDecoder().decode([EPUBHighlight].self,from:JSONSerialization.data(withJSONObject:items)))
+                        value=try model.saveLocally(JSONDecoder().decode([EPUBHighlight].self,from:JSONSerialization.data(withJSONObject:items)))
                     } else { throw EPUBHighlightError.invalidResponse }
                     let data=try JSONSerialization.data(withJSONObject:value)
                     view?.evaluateJavaScript("window.nativeReply(\(id),\(String(decoding:data,as:UTF8.self)),null)", completionHandler: { _,_ in })
@@ -335,6 +346,11 @@ private struct EPUBWebReader: UIViewControllerRepresentable {
                     if let data { view?.evaluateJavaScript("window.nativeReply(\(id),null,\(String(decoding:data,as:UTF8.self))[0])", completionHandler: { _,_ in }) }
                 }
             }
+        }
+        private func restorePosition(_ cfi:String) {
+            guard model.ready else{pendingPosition=cfi;return}
+            guard let data=try? JSONEncoder().encode(cfi) else{return}
+            view?.evaluateJavaScript("window.epubRendition.display(\(String(decoding:data,as:UTF8.self)))",completionHandler:nil)
         }
     }
 }

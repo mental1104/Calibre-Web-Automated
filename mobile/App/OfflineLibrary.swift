@@ -634,7 +634,7 @@ struct LibraryPDFCanvas: UIViewRepresentable {
         context.coordinator.page = $currentPage
         view.attach(reading); view.apply(layout: reading.layout, fit: reading.fit)
         if handwriting.ready {
-            view.isInMarkupMode = handwriting.editing && !handwriting.busy
+            if view.isInMarkupMode != handwriting.editing {view.isInMarkupMode=handwriting.editing}
             if context.coordinator.handwritingProvider == nil {
                 let current = view.currentPage
                 let anchor = view.isRestoring ? reading.restoredLocation : view.snapshot()
@@ -646,7 +646,7 @@ struct LibraryPDFCanvas: UIViewRepresentable {
                 view.restoreAfterDocumentChange(anchor)
             }
             context.coordinator.handwritingProvider?.update()
-            view.setFingerDrawing(isPhone:UIDevice.current.userInterfaceIdiom == .phone,editing:handwriting.editing && !handwriting.busy)
+            view.setFingerDrawing(isPhone:UIDevice.current.userInterfaceIdiom == .phone,editing:handwriting.editing)
         }
         if view.document !== document { view.document = document }
     }

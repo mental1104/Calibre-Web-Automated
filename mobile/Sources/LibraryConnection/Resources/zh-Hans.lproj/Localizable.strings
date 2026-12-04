@@ -265,3 +265,10 @@
 "Highlighter" = "高亮笔";
 "Drawing tool" = "绘图工具";
 "Ruler" = "尺子";
+
+"Could not read the local library index." = "无法读取本机书库索引。";
+"Library stored on this device" = "书库元数据已保存在本机";
+"Connect once to download the library index." = "请先连接一次，下载书库索引。";
+"Offline · using the saved library index" = "同步暂不可用 · 正在使用本机书库";
+"Synchronizing library metadata…" = "正在同步书库元数据…";
+"Sync library" = "同步书库";

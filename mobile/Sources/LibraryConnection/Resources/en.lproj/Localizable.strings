@@ -265,3 +265,10 @@
 "Highlighter" = "Highlighter";
 "Drawing tool" = "Drawing tool";
 "Ruler" = "Ruler";
+
+"Could not read the local library index." = "Could not read the local library index.";
+"Library stored on this device" = "Library stored on this device";
+"Connect once to download the library index." = "Connect once to download the library index.";
+"Offline · using the saved library index" = "Offline · using the saved library index";
+"Synchronizing library metadata…" = "Synchronizing library metadata…";
+"Sync library" = "Sync library";

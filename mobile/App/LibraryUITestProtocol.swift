@@ -17,6 +17,13 @@ final class LibraryUITestProtocol: URLProtocol {
     /// 根据真实端点路径返回确定性书目；expire 搜索模拟会话过期。
     override func startLoading() {
         guard let url = request.url else { return }
+        if ProcessInfo.processInfo.arguments.contains("--ui-local-index-check") {
+            Self.favoriteLock.lock();let offline=Self.indexOffline;Self.favoriteLock.unlock()
+            if offline {client?.urlProtocol(self,didFailWithError:URLError(.notConnectedToInternet));return}
+            if url.path=="/api/mobile/v1/library-snapshot" {
+                deliver(url:url,data:Self.indexSnapshot(),type:"application/json",status:200);return
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-offline-only") {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
@@ -31,9 +38,15 @@ final class LibraryUITestProtocol: URLProtocol {
             var replayResult:[String:Any]?
             Self.favoriteLock.lock();defer { Self.favoriteLock.unlock() }
             if Self.annotationsOffline { client?.urlProtocol(self,didFailWithError:URLError(.notConnectedToInternet));return }
+            if request.httpMethod == "PUT" {
+                guard let data=requestBody(),(try? JSONSerialization.jsonObject(with:data)) != nil else {
+                    respond(url:url,body:"{\"error\":\"invalid_test_upload\"}",status:400);return
+                }
+                annotationBody=data
+            }
             if parts.last == "epub" { result=["book_uuid":uuid,"file_version":version] }
             else if epub {
-                if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
+                if request.httpMethod == "PUT",let data=annotationBody,let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
                     let mutation=body["mutation_id"] as! String
                     Self.annotationMutations.append(mutation)
                     if let replay=Self.annotationReplays[mutation] { replayResult=replay }
@@ -48,7 +61,7 @@ final class LibraryUITestProtocol: URLProtocol {
             } else if parts.last == "web-pages" { result=["pages":[]] }
             else {
                 let page=Int(parts.last!) ?? 0,key=String(page)
-                if request.httpMethod == "PUT",let data=requestBody(),let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
+                if request.httpMethod == "PUT",let data=annotationBody,let body=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
                     let mutation=body["mutation_id"] as! String
                     Self.annotationMutations.append(mutation)
                     if let replay=Self.annotationReplays[mutation] { replayResult=replay }
@@ -202,6 +215,7 @@ final class LibraryUITestProtocol: URLProtocol {
     }
     /// 同步响应无后台任务需要停止。
     override func stopLoading() {}
+    private var annotationBody:Data?
 
     /// 生成可由 PDFKit 实际渲染的文档，多页场景验证手势和旋转。
     private static func pdfDocument() -> Data {
@@ -267,7 +281,7 @@ final class LibraryUITestProtocol: URLProtocol {
             if count < 0 { return nil }
             if count == 0 { break }
             body.append(buffer, count: count)
-            if body.count > 4096 { return nil }
+            if body.count > 16*1024*1024 { return nil }
         }
         return body
     }
@@ -293,6 +307,22 @@ final class LibraryUITestProtocol: URLProtocol {
     }
     private static var epubHighlights: [String:Any]?
     private static let favoriteLock = NSLock()
+    private static var indexOffline=false
+    static func indexNetwork(offline:Bool) {favoriteLock.lock();indexOffline=offline;favoriteLock.unlock()}
+    static func indexSnapshot()->Data {
+        let domains=["books","scores","comics"]
+        let books:[[String:Any]]=records.enumerated().map {index,row in
+            ["book":["id":row.id,"uuid":row.uuid,"title":row.title,"authors":row.author],"category":domains[index],"favorite":index==0,
+             "description":"<p>Cached metadata for \(row.title)</p>","publishers":["Fixture publisher"],
+             "formats":[["name":"PDF","bytes":1000],["name":"EPUB","bytes":1000]],"cover_version":"fixture-v1","has_cover":true,
+             "metadata":["tags":["fixture"],"languages":["eng"]]]
+        }
+        let value:[String:Any]=["schema_version":1,"library_id":"fixture-library","owner_id":"1","revision":String(repeating:"a",count:64),"generated_at":1,
+            "categories":["categories":[["id":"books","count":1],["id":"scores","count":1],["id":"comics","count":1],["id":"documents","count":0]],"can_edit":true,"can_admin":true],
+            "books":books,"shelves":[["number":17,"title":"Cached smart list","kind":"magicshelf","category":"books","members":[records[0].uuid],"rules":["condition":"AND","rules":[]]],
+                ["number":18,"title":"Cached score shelf","kind":"shelf","category":"scores","members":[records[1].uuid]]]]
+        return try! JSONSerialization.data(withJSONObject:value)
+    }
     private static var favoriteStates: [Int: Bool] = [:]
     private static var readingStates: [String: [String:Any]] = [:]
     private static var readingReplays: [String: [String:Any]] = [:]

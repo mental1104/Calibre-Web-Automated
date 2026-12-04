@@ -265,3 +265,10 @@
 "Highlighter" = "螢光筆";
 "Drawing tool" = "繪圖工具";
 "Ruler" = "尺規";
+
+"Could not read the local library index." = "無法讀取本機書庫索引。";
+"Library stored on this device" = "書庫中繼資料已保存在本機";
+"Connect once to download the library index." = "請先連線一次，下載書庫索引。";
+"Offline · using the saved library index" = "同步暫不可用 · 正在使用本機書庫";
+"Synchronizing library metadata…" = "正在同步書庫中繼資料…";
+"Sync library" = "同步書庫";
