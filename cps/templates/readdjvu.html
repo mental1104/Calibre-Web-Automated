@@ -19,5 +19,6 @@
   </head>
   <body>
 	<div id="djvuContainer" file="{{ url_for('web.serve_book', book_id=djvufile, book_format=extension) }}"></div>
-  </body>
+  {% include "book_access.html" %}
+</body>
 </html>

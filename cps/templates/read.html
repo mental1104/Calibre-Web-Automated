@@ -251,5 +251,6 @@
             data-owner="{{ current_user.id }}" data-csrf="{{ csrf_token() }}"
             src="{{ url_for('static', filename='js/reading-reader.js') }}"></script>
     {% endif %}
-    </body>
+    {% include "book_access.html" %}
+</body>
 </html>

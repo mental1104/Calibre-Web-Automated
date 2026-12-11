@@ -506,5 +506,6 @@
     <script defer data-book-management data-api="{{ url_for('book_management.capabilities') }}" data-book-base="{{ url_for('web.show_book', book_id=0) }}" data-edit-base="{{ url_for('edit-book.show_edit_book', book_id=0) }}" data-library="{{ active_library.value }}" src="{{ url_for('static', filename='js/book-management.js') }}"></script>
     {% endif %}
     {% endif %}
-  </body>
+  {% include "book_access.html" %}
+</body>
 </html>

@@ -62,6 +62,14 @@ final class LibraryUITestProtocol: URLProtocol {
         if path == "/api/mobile/v1/conversions",ProcessInfo.processInfo.arguments.contains("--ui-phone-fixture") {
             respond(url:url,body:"{\"jobs\":[],\"queue\":{\"queued\":0,\"running\":0}}");return
         }
+        if path.hasPrefix("/api/mobile/v1/books/"), path.hasSuffix("/access") {
+            let bookID=Int(path.split(separator:"/")[4]) ?? 1
+            guard let book=Self.records.first(where:{$0.id == bookID}) else {respond(url:url,body:"{}",status:404);return}
+            Self.favoriteLock.lock();defer {Self.favoriteLock.unlock()}
+            if request.httpMethod == "PUT" {Self.accessTimes[bookID]=Date().timeIntervalSince1970}
+            let value:[String:Any]=["book_uuid":book.uuid,"accessed_at":Self.accessTimes[bookID].map { $0 as Any } ?? NSNull(),"csrf_token":"fixture-csrf"]
+            deliver(url:url,data:try! JSONSerialization.data(withJSONObject:value),type:"application/json",status:200);return
+        }
         if path.hasPrefix("/api/mobile/v1/books/"), path.contains("/reading") {
             let parts=path.split(separator:"/")
             let bookID=Int(parts[4]) ?? 1
@@ -288,6 +296,7 @@ final class LibraryUITestProtocol: URLProtocol {
     private static var favoriteStates: [Int: Bool] = [:]
     private static var readingStates: [String: [String:Any]] = [:]
     private static var readingReplays: [String: [String:Any]] = [:]
+    private static var accessTimes: [Int: Double] = [:]
 
     /// 三本虚构书籍，用于分页、作者搜索与详情选择。
     private static let records: [(id: Int, uuid: String, title: String, author: String)] = [

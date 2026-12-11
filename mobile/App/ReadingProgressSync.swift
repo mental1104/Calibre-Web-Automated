@@ -28,6 +28,9 @@ final class ReadingProgressSync: ObservableObject {
     func start(fallback: ReadingLocator?) async -> ReadingLocator? {
         state=store.load(key:key)
         if let client=context.client {
+            // 访问记录失败不能阻止既有阅读位置的下载和冲突恢复。
+            do {try await client.recordBookAccess(context.book)}
+            catch {message=error.localizedDescription}
             do {
                 let remote=try await client.readingPosition(bookID:context.book.id,format:format)
                 try check(remote)
@@ -94,7 +97,17 @@ final class ReadingProgressSync: ObservableObject {
         let latest=state.draft ?? state.pending?.draft
         state.snapshot=remote;state.pending=nil;state.draft=latest;conflict=nil;persist();await flush()
     }
-    func finish() { scheduled?.cancel();Task { await flush() } }
+    /// 结束或挂起阅读时独立更新访问时间；位置没变化时也上报，不影响进度冲突处理。
+    func finish() {
+        scheduled?.cancel()
+        Task {
+            if let client=context.client {
+                do {try await client.recordBookAccess(context.book)}
+                catch {message=error.localizedDescription}
+            }
+            await flush()
+        }
+    }
 }
 
 struct ReadingSyncBanner: View {

@@ -557,6 +557,16 @@ class ShelfArchive(Base):
     last_modified = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
+class BookAccess(Base):
+    """保存每个账号在各书库的最近访问时间，不改变已读状态或阅读进度。"""
+
+    __tablename__ = 'book_access'
+    user_id = Column(Integer, ForeignKey('user.id'), primary_key=True)
+    library = Column(String, primary_key=True)
+    book_uuid = Column(String, primary_key=True)
+    accessed_at = Column(DateTime, nullable=False)
+
+
 class ReadBook(Base):
     __tablename__ = 'book_read_link'
 

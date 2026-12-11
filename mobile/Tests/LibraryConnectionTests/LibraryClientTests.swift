@@ -481,6 +481,7 @@ final class LibraryClientTests: XCTestCase {
             let query=URLComponents(url:request.url!,resolvingAgainstBaseURL:false)!.queryItems!
             XCTAssertEqual(query.first(where:{$0.name == "offset"})?.value,"30")
             XCTAssertEqual(query.first(where:{$0.name == "search"})?.value,"notes")
+            XCTAssertEqual(query.first(where:{$0.name == "sort"})?.value,"recentread")
             return .init(url:request.url!,body:#"{"total":31,"totalNotFiltered":40,"rows":[{"id":1,"uuid":"11111111-1111-4111-8111-111111111111","title":"Notes","authors":"Author"}]}"#)
         }
         let page=try await client.categoryBooks(.documents,query:"notes",offset:30)
@@ -488,6 +489,38 @@ final class LibraryClientTests: XCTestCase {
         StubProtocol.handler={ .init(url:$0.url!,status:404,body:#"{"error":"category_disabled"}"#) }
         do {_=try await client.categoryBooks(.scores);XCTFail("Disabled category accepted")}
         catch LibraryReadError.missingBook {} catch {XCTFail("Unexpected error: \(error)")}
+    }
+
+    /// 最近阅读必须通过账号 API 提交 UUID，刷新 CSRF 后返回服务器时间并保留代理路径。
+    func testRecentReadingAccessUsesSharedAccountAPI() async throws {
+        let connection=try client()
+        let book=LibraryBook(id:7,uuid:"11111111-1111-4111-8111-111111111111",title:"Book",authors:"Author",series:nil,series_index:nil)
+        var methods:[String]=[]
+        StubProtocol.handler={ request in
+            XCTAssertEqual(request.url!.path,"/books/api/mobile/v1/books/7/access")
+            methods.append(request.httpMethod!)
+            if request.httpMethod == "PUT" {
+                XCTAssertEqual(request.value(forHTTPHeaderField:"X-CSRFToken"),"access-csrf")
+                XCTAssertEqual(try! JSONDecoder().decode([String:String].self,from:request.httpBody!),["book_uuid":book.uuid])
+                return .init(url:request.url!,body:#"{"book_uuid":"11111111-1111-4111-8111-111111111111","accessed_at":1234}"#)
+            }
+            return .init(url:request.url!,body:#"{"book_uuid":"11111111-1111-4111-8111-111111111111","accessed_at":null,"csrf_token":"access-csrf"}"#)
+        }
+        let timestamp=try await connection.recordBookAccess(book)
+        XCTAssertEqual(timestamp,Date(timeIntervalSince1970:1234))
+        XCTAssertEqual(methods,["GET","PUT"])
+    }
+
+    /// 书籍 ID 被重新分配时禁止误写另一条资料，读取接口发现 UUID 不符即停止。
+    func testRecentReadingRejectsReplacedBook() async throws {
+        let connection=try client()
+        let book=LibraryBook(id:7,uuid:"11111111-1111-4111-8111-111111111111",title:"Book",authors:"Author",series:nil,series_index:nil)
+        StubProtocol.handler={ request in
+            XCTAssertEqual(request.httpMethod,"GET")
+            return .init(url:request.url!,body:#"{"book_uuid":"22222222-2222-4222-8222-222222222222","accessed_at":null,"csrf_token":"access-csrf"}"#)
+        }
+        do {_=try await connection.recordBookAccess(book);XCTFail("Replaced book accepted")}
+        catch LibraryReadError.invalidResponse {}
     }
 
     func testConversionRejectsInvalidQueueAndWrongBook() async throws {

@@ -41,6 +41,8 @@
   const category=root.dataset.category||location.pathname.split('/').pop(),title=root.dataset.categoryTitle||document.querySelector('h1')?.textContent||'资料';
   let offset=0,search='',busy=false,controller,timer,generation=0,failedReset=true;
   query.value=new URL(location.href).searchParams.get('q')||'';
+  const sorting=document.querySelector('#category-sort');
+  if(sorting){const value=new URL(location.href).searchParams.get('sort');if(['recentread','new','title'].includes(value))sorting.value=value;sorting.addEventListener('change',()=>{void load(true);});}
   /** 以文本节点生成 book 卡片；封面失败时使用栏目占位，不插入服务端 HTML。 */
   function card(book){
    const node=document.createElement('article');node.className='category-card';node.dataset.managedBookId=book.id;node.dataset.managedBookUuid=book.uuid;node.dataset.managedBookTitle=book.title;
@@ -67,9 +69,9 @@
    controller=new AbortController();busy=true;failedReset=reset;more.disabled=true;retry.hidden=true;if(errorBox)errorBox.hidden=true;
    if(clear)clear.hidden=!query.value;root.setAttribute('aria-busy','true');status.textContent=requestedSearch?'正在搜索…':'正在加载…';
    try{
-    const url=new URL(root.dataset.url,location.href);url.search=new URLSearchParams({offset:requestedOffset,limit:30,search:requestedSearch}).toString();
+    const url=new URL(root.dataset.url,location.href);url.search=new URLSearchParams({offset:requestedOffset,limit:30,search:requestedSearch,sort:sorting?.value||'recentread'}).toString();
     const page=await api(url,undefined,controller.signal);if(current!==generation)return;
-    if(reset){search=requestedSearch;offset=0;cards.replaceChildren();const address=new URL(location.href);if(search)address.searchParams.set('q',search);else address.searchParams.delete('q');history.replaceState(null,'',address);}
+    if(reset){search=requestedSearch;offset=0;cards.replaceChildren();const address=new URL(location.href);if(search)address.searchParams.set('q',search);else address.searchParams.delete('q');address.searchParams.set('sort',sorting?.value||'recentread');history.replaceState(null,'',address);}
     const fragment=document.createDocumentFragment();for(const book of page.rows)fragment.append(card(book));cards.append(fragment);offset+=page.rows.length;
     status.textContent=page.total?(search?'共 '+page.totalNotFiltered+' 项资料 · 找到 '+page.total+' 项':'共 '+page.total+' 项资料'):(search?'没有匹配的资料':'此分类暂无资料');
     more.hidden=offset>=page.total;showEmpty(page);
@@ -82,7 +84,24 @@
   query.addEventListener('input',event=>{if(clear)clear.hidden=!query.value;clearTimeout(timer);controller?.abort();generation++;if(!event.isComposing)timer=setTimeout(()=>load(true),300);});
   clear?.addEventListener('click',resetSearch);document.querySelector('#category-empty-clear')?.addEventListener('click',resetSearch);
   document.addEventListener('keydown',event=>{const editing=event.target.closest('input,textarea,select,[contenteditable="true"]');if(event.key==='/'&&!editing&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();query.focus();}else if(event.key==='Escape'&&document.activeElement===query){event.preventDefault();resetSearch();}});
-  void load(true);
+  void load(true).then(checkActivity);
+  // 浏览器后退恢复缓存页面时重新查询，让刚退出的资料回到最近阅读首位。
+  window.addEventListener('pageshow',event=>{if(event.persisted)void load(true);});
+  // 另一台设备的阅读已经写入服务端，重新激活书库时读取共享排序。
+  /** 书库重新可见或获得焦点时刷新共享排序；手动排序和进行中的查询保持各自状态。 */
+  function refreshRecent(){if(!document.hidden&&!busy&&(!sorting||sorting.value==='recentread'))void load(true);}
+  document.addEventListener('visibilitychange',refreshRecent);
+  window.addEventListener('focus',refreshRecent);
+  let activityRevision,checkingActivity=false;
+  /** 前台每 15 秒检查账号版本，仅其他设备确实更新访问记录时重排资料。 */
+  async function checkActivity(){
+   if(document.hidden||busy||checkingActivity||!root.dataset.activity||sorting?.value!=='recentread')return;
+   checkingActivity=true;
+   try{const state=await api(root.dataset.activity);const changed=activityRevision!==undefined&&activityRevision!==state.revision;activityRevision=state.revision;if(changed)await load(true);}
+   catch{/* 后台检查失败不移除当前资料；恢复网络或前台后继续检查。 */}
+   finally{checkingActivity=false;}
+  }
+  setInterval(checkActivity,15000);
   window.addEventListener('bookmanagementchange',()=>{void api(root.dataset.config).then(updateNavigation).catch(()=>{});void load(true);});
   const settings=document.querySelector('#category-settings');
   if(settings){

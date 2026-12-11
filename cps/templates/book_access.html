@@ -1,0 +1,5 @@
+{% if current_user.is_authenticated and g.book_access %}
+<span hidden data-book-access data-url="{{ url_for('web.touch_book_access', book_id=g.book_access.id) }}"
+      data-owner="{{ current_user.id }}" data-uuid="{{ g.book_access.uuid }}" data-csrf="{{ csrf_token() }}"></span>
+{% endif %}
+{% if not is_xhr %}<script defer src="{{ url_for('static', filename='js/book-access.js') }}"></script>{% endif %}

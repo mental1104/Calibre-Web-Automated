@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
 from sqlalchemy.sql.expression import text, func, false, not_, and_, or_
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.functions import coalesce
+from sqlalchemy.sql.elements import ColumnElement
 from werkzeug.datastructures import Headers
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -46,6 +47,7 @@ from .kobo_sync_status import remove_synced_book
 from . import magic_shelf
 from .library_domains import current_domain
 from .render_template import render_title_template
+from .book_access import access_revision, last_access, record_access, recent_read_order
 from .kobo_sync_status import change_archived_books
 from . import limiter
 from .services.worker import WorkerThread
@@ -363,7 +365,55 @@ def query_char_list(data_colum, db_link):
     return results
 
 
-def get_sort_function(sort_param, data):
+@web.route('/book/<int:book_id>/access', methods=['POST'])
+@user_login_required
+def touch_book_access(book_id: int) -> Response:
+    """记录 book_id 的离开或恢复访问；校验表单账号和 UUID，返回 204 或权限错误。"""
+    if request.form.get('owner') != str(current_user.id):
+        abort(403)
+    entries = calibre_db.get_book_read_archived(book_id, config.config_read_column, allow_show_archived=True)
+    if not entries or request.form.get('uuid') != entries[0].uuid:
+        abort(404)
+    record_access(entries[0].uuid)
+    response = make_response('', 204)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@web.route('/api/mobile/v1/books/<int:book_id>/access', methods=['GET', 'PUT'])
+def book_access_state(book_id: int) -> Response | tuple[Response, int]:
+    """读取或更新 book_id 的账号访问记录；PUT 接收 book_uuid，响应含 UTC 秒数和 CSRF。"""
+    if not current_user.is_authenticated or not current_user.role_viewer():
+        return jsonify(error='authentication_required'), 401
+    entries = calibre_db.get_book_read_archived(book_id, config.config_read_column, allow_show_archived=True)
+    if not entries:
+        return jsonify(error='book_not_found'), 404
+    book = entries[0]
+    if request.method == 'PUT':
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != {'book_uuid'}:
+            return jsonify(error='invalid_access'), 400
+        if payload['book_uuid'] != book.uuid:
+            return jsonify(error='book_changed'), 409
+        record_access(book.uuid)
+    from flask_wtf.csrf import generate_csrf
+    response = jsonify(book_uuid=book.uuid, accessed_at=last_access(book.uuid), csrf_token=generate_csrf())
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@web.route('/api/mobile/v1/reading-activity')
+def reading_activity() -> Response | tuple[Response, int]:
+    """返回当前账号的访问版本，供其他设备判断是否需要重新读取最近阅读排序。"""
+    if not current_user.is_authenticated or not current_user.role_viewer():
+        return jsonify(error='authentication_required'), 401
+    response = jsonify(revision=access_revision())
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def get_sort_function(sort_param: str | None, data: str) -> tuple[list[ColumnElement], str]:
+    """按页面 data 解析 sort_param；没有保存偏好时默认最近阅读降序，返回 SQL 排序与名称。"""
     order = [db.Books.timestamp.desc()]
     if sort_param == 'stored':
         sort_param = current_user.get_view_property(data, 'stored')
@@ -394,7 +444,9 @@ def get_sort_function(sort_param, data):
     if sort_param == 'hotasc':
         order = [func.count(ub.Downloads.book_id).asc()]
     if sort_param is None:
-        sort_param = "new"
+        sort_param = "recentread"
+    if sort_param == 'recentread':
+        order = recent_read_order()
     return order, sort_param
 
 
@@ -907,7 +959,8 @@ def render_magic_shelf(shelf_id, sort_param, page):
     sort_order = order[0] if order and len(order) > 0 else []
     
     # Check for cache bypass
-    bypass_cache = request.args.get('refresh') == '1'
+    # 最近访问随进入和退出即时变化，不能复用上一轮缓存的书籍顺序。
+    bypass_cache = request.args.get('refresh') == '1' or order[1] == 'recentread'
 
     # Get books with pagination
     try:
@@ -2787,7 +2840,8 @@ def profile():
 @web.route("/read/<int:book_id>/<book_format>")
 @login_required_if_no_ano
 @viewer_required
-def read_book(book_id, book_format):
+def read_book(book_id: int, book_format: str) -> str | Response:
+    """为 book_id 打开 book_format 阅读器；成功找到资料后记录当前账号的访问时间。"""
     book = calibre_db.get_filtered_book(book_id)
 
     if not book:
@@ -2796,6 +2850,8 @@ def read_book(book_id, book_format):
         log.debug("Selected book is unavailable. File does not exist or is not accessible")
         return redirect(url_for("web.index"))
 
+    record_access(book.uuid)
+    g.book_access = book
     book.ordered_authors = calibre_db.order_authors([book], False)
 
     # check if book has a bookmark
@@ -2890,7 +2946,8 @@ def read_book(book_id, book_format):
 
 @web.route("/book/<int:book_id>")
 @login_required_if_no_ano
-def show_book(book_id):
+def show_book(book_id: int) -> str | Response:
+    """展示有权限查看的 book_id 详情，并记录当前账号的访问时间。"""
     # Ensure book_id is a plain int to avoid SQLite binding errors
     try:
         book_id = int(book_id)
@@ -2903,6 +2960,8 @@ def show_book(book_id):
         read_book = entries[1]
         archived_book = entries[2]
         entry = entries[0]
+        record_access(entry.uuid)
+        g.book_access = entry
         entry.read_status = read_book == ub.ReadBook.STATUS_FINISHED
         entry.is_archived = archived_book
         for lang_index in range(0, len(entry.languages)):

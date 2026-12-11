@@ -73,6 +73,10 @@ def main():
     app.register_blueprint(web)
     from .pdf_annotations import create_blueprint as create_pdf_annotations
     app.register_blueprint(create_pdf_annotations())
+    from .book_contents import create_blueprint as create_book_contents
+    app.register_blueprint(create_book_contents())
+    from .library_snapshot import create_blueprint as create_library_snapshot
+    app.register_blueprint(create_library_snapshot())
     from .epub_annotations import create_blueprint as create_epub_blueprint
     app.register_blueprint(create_epub_blueprint())
     from .mobile_conversions import create_blueprint as create_mobile_conversions

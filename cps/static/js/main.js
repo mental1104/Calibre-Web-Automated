@@ -772,6 +772,8 @@ $(function() {
             });
         })
         .on("hidden.bs.modal", function() {
+            // 在移除详情 DOM 前记录离开时间，供最近阅读排序使用。
+            window.dispatchEvent(new CustomEvent('bookaccessleave', {detail: this.querySelector('[data-book-access]')}));
             $(this).find(".modal-body").html("...");
         });
 
