@@ -26,6 +26,14 @@ final class ReadingProgressSync: ObservableObject {
     }
     private var key: String { Self.recentKey(context)+"|"+format+"|"+version }
     var locator: ReadingLocator? { state.draft?.locator ?? state.pending?.locator ?? state.snapshot?.locator }
+    /// Routine autosave is silent; only messages requiring a decision or retry belong over the page.
+    var bannerMessage: String? {
+        guard let message, message != L10n.text("Saved on this device · waiting to sync") else { return nil }
+        return message
+    }
+    #if DEBUG
+    func messageForViewportCheck(_ value: String?) { message=value }
+    #endif
     init(context: PDFAnnotationContext, format: String, version: String, store: ReadingLocalStore = ReadingLocalStore()) {
         self.context=context;self.format=format;self.version=version;self.store=store
     }
@@ -140,7 +148,7 @@ final class ReadingProgressSync: ObservableObject {
 struct ReadingSyncBanner: View {
     @ObservedObject var sync: ReadingProgressSync
     var body: some View {
-        if let message=sync.message {
+        if let message=sync.bannerMessage {
             VStack(alignment:.leading,spacing:8) {
                 Text(message).font(.caption).foregroundStyle(.secondary)
                 if sync.conflict != nil {
@@ -170,6 +178,7 @@ final class AnnotationSyncCenter: ObservableObject {
     /// 作业与已确认状态一同持久化，重启后不会把进行中的请求误报成功。
     struct Record: Codable { let job: Job; var state: AnnotationSyncState }
     @Published private(set) var records: [String: Record] = [:]
+    private var activeVersions: [String:String] = [:]
     private var live: [String: () async -> Bool] = [:]
     private weak var client: LibraryClient?
     private var account: LibraryAccount?
@@ -183,6 +192,7 @@ final class AnnotationSyncCenter: ObservableObject {
 
     /// 恢复索引并监听联网、回到前台；单例随进程存在，不延长阅读器对象生命周期。
     private init() {
+        activeVersions = UserDefaults.standard.dictionary(forKey:"annotation-active-versions-v1") as? [String:String] ?? [:]
         if let data = UserDefaults.standard.data(forKey: "annotation-sync-records-v1"),
            let saved = try? JSONDecoder().decode([String:Record].self, from:data) {
             records = saved
@@ -210,11 +220,13 @@ final class AnnotationSyncCenter: ObservableObject {
         // 同一原件重新下载后可能换路径；保留回执，同时更新恢复所需的本机文件位置。
         records[key]=Record(job:Job(book:context.book,server:context.server,username:context.username,
                                    file:file,format:format,version:version),state:records[key]?.state ?? AnnotationSyncState())
+        activeVersions[ReadingProgressSync.recentKey(context)+"|"+format]=version
         live[key]=retry;persist();return key
     }
 
     /// 原子编码整个小型索引到偏好存储；批注正文仍由对应模型单独落盘。
     private func persist() {
+        UserDefaults.standard.set(activeVersions,forKey:"annotation-active-versions-v1")
         if let data=try? JSONEncoder().encode(records) { UserDefaults.standard.set(data,forKey:"annotation-sync-records-v1") }
     }
 
@@ -298,7 +310,13 @@ final class AnnotationSyncCenter: ObservableObject {
 
     /// 汇总 context 这本书的状态；format 可限制为当前阅读格式，返回最高优先级的真实回执。
     func state(context: PDFAnnotationContext, format: String? = nil) -> AnnotationSyncState? {
-        let values=records.values.filter { $0.job.server == context.server && $0.job.username == context.username && $0.job.book.uuid == context.book.uuid && (format == nil || $0.job.format == format) }.map(\.state)
+        // Status describes the opened file version. Older jobs and their recovery archives remain intact.
+        let scope=ReadingProgressSync.recentKey(context)
+        let values=records.values.filter { record in
+            record.job.server == context.server && record.job.username == context.username && record.job.book.uuid == context.book.uuid &&
+            (format == nil || record.job.format == format) &&
+            (activeVersions[scope+"|"+record.job.format].map { $0 == record.job.version } ?? true)
+        }.map(\.state)
         let rank: [AnnotationSyncState.Phase:Int]=[.conflict:6,.failed:5,.saving:4,.pending:3,.syncing:2,.synced:1]
         return values.sorted { (rank[$0.phase] ?? 0) > (rank[$1.phase] ?? 0) }.first
     }

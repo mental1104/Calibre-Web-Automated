@@ -196,6 +196,8 @@ final class LoginModel: ObservableObject {
 
     /// 不记录任何凭据或响应正文；跨真实进程重启验证保存、恢复、断网保留和清除。
     private func runDeviceCheck() async {
+        if ProcessInfo.processInfo.arguments.contains("--ui-pagination-check") {await PaginationDeviceCheck.run();return}
+        if ProcessInfo.processInfo.arguments.contains("--ui-real-handwriting-export-check") {await RealHandwritingExportCheck.run();return}
         if ProcessInfo.processInfo.arguments.contains("--ui-local-index-check") {await OfflineIndexDeviceCheck.run();return}
         if ProcessInfo.processInfo.arguments.contains("--ui-handwriting-latency-check") {await HandwritingLatencyDeviceCheck.run();return}
         if ProcessInfo.processInfo.arguments.contains("--ui-annotation-autosync-check") {

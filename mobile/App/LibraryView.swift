@@ -168,11 +168,9 @@ struct LibraryView: View {
                         compactColumn = .detail
                         showLibraryNavigation = false
                     } label: {
-                        Label(category.title, systemImage: category.symbol)
-                            .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .foregroundStyle(model.selectedShelf == nil && !model.showingFavorites && model.selectedCategory == category ? LibraryStyle.accent : .primary)
-                            .background(model.selectedShelf == nil && !model.showingFavorites && model.selectedCategory == category ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain)
+                        sidebarLabel(category.title,icon:category.symbol,
+                            selected:model.selectedShelf == nil && !model.showingFavorites && model.selectedCategory == category)
+                    }.buttonStyle(.plain).accessibilityIdentifier("browseCategory-\(category.rawValue)")
                     }
                     if let error=model.categoryError { Text(error).font(.caption).foregroundStyle(.red) }
                     Button {
@@ -181,16 +179,13 @@ struct LibraryView: View {
                         compactColumn = .detail
                         showLibraryNavigation = false
                     } label: {
-                        Label(L10n.text("My favorites"), systemImage: "heart.fill")
-                            .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .foregroundStyle(model.showingFavorites ? LibraryStyle.accent : .primary)
-                            .background(model.showingFavorites ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                        sidebarLabel(L10n.text("My favorites"),icon:"heart.fill",selected:model.showingFavorites)
                     }.buttonStyle(.plain).accessibilityIdentifier("openFavorites")
-                    Button(L10n.text("Offline library"), systemImage: "arrow.down.circle") {
+                    Button {
                         if isPhone && showLibraryNavigation { openOfflineAfterNavigation=true;showLibraryNavigation=false }
                         else { showOffline=true }
-                    }
-                        .padding(14).accessibilityIdentifier("openOfflineLibrary")
+                    } label: { sidebarLabel(L10n.text("Offline library"),icon:"arrow.down.circle",selected:false) }
+                        .buttonStyle(.plain).accessibilityIdentifier("openOfflineLibrary")
                 }
                 shelfSection(L10n.text("SMART LISTS"), items: model.smartLists, icon: "sparkles")
                 shelfSection(L10n.text("SHELVES"), items: model.shelves, icon: "books.vertical")
@@ -221,6 +216,18 @@ struct LibraryView: View {
         .background(LibraryStyle.sidebar)
     }
 
+    /// The entire padded row is a target; fixed icon slots align titles across different SF Symbols.
+    private func sidebarLabel(_ title: String, icon: String, selected: Bool) -> some View {
+        HStack(spacing:12) {
+            Image(systemName:icon).frame(width:24,height:24).accessibilityHidden(true)
+            Text(title).frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .font(.headline).padding(14).frame(maxWidth:.infinity,alignment:.leading)
+        .foregroundStyle(selected ? LibraryStyle.accent : .primary)
+        .background(selected ? LibraryStyle.accent.opacity(0.12) : .clear,in:RoundedRectangle(cornerRadius:12))
+        .contentShape(Rectangle())
+    }
+
     /// 名称与可见性来自服务端；智能规则在服务端执行，设备仅选择结果。
     private func shelfSection(_ title: String, items: [LibraryShelf], icon: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -235,11 +242,8 @@ struct LibraryView: View {
                     compactColumn = .detail
                     showLibraryNavigation = false
                 } label: {
-                    Label(shelf.title, systemImage: icon)
-                        .font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                        .foregroundStyle(model.selectedShelf == shelf ? LibraryStyle.accent : .primary)
-                        .background(model.selectedShelf == shelf ? LibraryStyle.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    sidebarLabel(shelf.title,icon:icon,selected:model.selectedShelf == shelf)
+                        .multilineTextAlignment(.leading)
                 }.buttonStyle(.plain).accessibilityIdentifier("shelf-\(shelf.id)")
             }
         }
@@ -273,6 +277,7 @@ struct LibraryView: View {
                     ForEach(model.books) { book in
                         NavigationLink(value: book) { BookCard(book: book, model: model) }
                             .buttonStyle(.plain).accessibilityIdentifier("book-\(book.id)")
+                            .onAppear { Task { await model.loadMoreIfNeeded(visibleBook: book) } }
                     }
                 }
                 if let error = model.errorMessage {
@@ -283,11 +288,6 @@ struct LibraryView: View {
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
                 }
                 if model.isLoading { ProgressView(L10n.text("Loading books...")).frame(maxWidth: .infinity).padding() }
-                if model.canLoadMore {
-                    Button(L10n.text("Load more")) { Task { await model.load(append: true) } }
-                        .buttonStyle(.bordered).controlSize(.large).frame(maxWidth: .infinity)
-                        .disabled(model.isLoading).accessibilityIdentifier("loadMoreBooks")
-                }
                 if model.books.isEmpty && !model.isLoading && model.errorMessage == nil {
                     ContentUnavailableView(model.search.isEmpty ? (model.showingFavorites ? L10n.text("No favorites yet") : model.selectedShelf == nil ? L10n.text("Your library is empty") : L10n.text("This list is empty")) : L10n.text("No matching books"),
                                            systemImage: "books.vertical",
@@ -376,6 +376,8 @@ struct BookDetailPane: View {
     @State private var isLoading = false
     @State private var activity: ReadingSnapshot?
     @State private var activityError: String?
+    @State private var showFormats = false
+    @State private var selectedFormatName: String?
     @Environment(\.scenePhase) private var scenePhase
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private var panelPadding: CGFloat { isPhone ? 16:24 }
@@ -421,7 +423,6 @@ struct BookDetailPane: View {
                         HStack(spacing:16) { secondaryActions }
                         VStack(alignment:.leading,spacing:12) { secondaryActions }
                     }
-                    formats(detail)
                     if !detail.description.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             Label(L10n.text("Description"), systemImage: "text.alignleft").font(.title3.bold())
@@ -442,6 +443,11 @@ struct BookDetailPane: View {
         }
         .onChange(of: preparedEPUB) { _, file in
             if openEPUBWhenReady, let file { openEPUBWhenReady = false; readingEPUB = PDFReadingFile(url: file) }
+        }
+        .sheet(isPresented: $showFormats) {
+            NavigationStack {
+                if let detail { formats(detail) }
+            }.tint(LibraryStyle.accent).preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showConversion) {
             CloudConversionSheet(model: model, book: book, pencil: convertForPencil) {
@@ -471,6 +477,7 @@ struct BookDetailPane: View {
         .task(id: book.id) {
             await model.recordAccess(book)
             detail = nil
+            selectedFormatName = UserDefaults.standard.string(forKey:formatPreferenceKey)
             errorMessage = nil
             async let state: () = model.loadFavorite(book)
             await load()
@@ -487,13 +494,29 @@ struct BookDetailPane: View {
                             else { model.download(book: book, format: format) }
                         } else { convertForPencil = true; showConversion = true }
                     }.buttonStyle(.bordered).accessibilityIdentifier("readAndAnnotate")
-                    Button(L10n.text("Convert format"), systemImage: "arrow.triangle.2.circlepath") {
-                        convertForPencil = false; showConversion = true
-                    }.buttonStyle(.bordered).accessibilityIdentifier("convertBook")
+                    Menu {
+                        Button(L10n.text("Other formats"),systemImage:"doc.on.doc") { showFormats=true }
+                        Button(L10n.text("Convert format"),systemImage:"arrow.triangle.2.circlepath") {
+                            convertForPencil=false;showConversion=true
+                        }.accessibilityIdentifier("convertBook")
+                        if let format=primaryFormat {
+                            if case .saved(let file)=model.downloadState(book:book,format:format.name) {
+                                ShareLink(item:file) { Label(L10n.text("Export file"),systemImage:"square.and.arrow.up") }
+                                Button(L10n.text("Remove from this iPad"),systemImage:"trash",role:.destructive) {
+                                    model.removeDownload(book:book,format:format.name)
+                                }
+                            } else {
+                                Button(L10n.text("Make available offline"),systemImage:"arrow.down.circle") { model.download(book:book,format:format) }
+                            }
+                        }
+                    } label: { Label(L10n.text("More actions"),systemImage:"ellipsis") }
+                    .buttonStyle(.bordered).accessibilityIdentifier("bookMoreActions")
     }
 
+    private var formatPreferenceKey: String { "preferred-reading-format-v1|"+ReadingProgressSync.recentKey(model.handwritingContext(book)) }
     private var primaryFormat: LibraryFormat? {
         guard let detail else { return nil }
+        if let selectedFormatName,let format=detail.formats.first(where:{$0.name.uppercased() == selectedFormatName}) {return format}
         if let activity, let format=detail.formats.first(where: { $0.name.uppercased() == activity.format }) { return format }
         return detail.formats.first(where: { $0.name.uppercased() == "PDF" }) ?? detail.formats.first(where: { $0.name.uppercased() == "EPUB" })
     }
@@ -502,6 +525,7 @@ struct BookDetailPane: View {
         if case .downloading = model.downloadState(book:book,format:format.name) { return true }
         return false
     }
+    private var primaryActivity: ReadingSnapshot? { activity?.format == primaryFormat?.name.uppercased() ? activity : nil }
     private var continueReading: some View {
         VStack(alignment:.leading,spacing:10) {
             Button {
@@ -516,21 +540,42 @@ struct BookDetailPane: View {
             } label: {
                 VStack(alignment:.leading,spacing:14) {
                     HStack { Image(systemName:"book.fill").font(.title);Spacer();Image(systemName:"arrow.right").font(.title3) }
-                    Text(L10n.text(preparingReader ? "Preparing to read..." : activity == nil ? "Start reading" : "Continue reading"))
+                    Text(L10n.text(preparingReader ? "Preparing to read..." : primaryActivity == nil ? "Start reading" : "Continue reading"))
                         .font(.title2.bold()).fixedSize(horizontal:false,vertical:true)
                     if let format=primaryFormat {
-                        HStack { Text(format.name.uppercased()).font(.headline);Spacer();if let progress=activity?.progress { Text(progress,format:.percent.precision(.fractionLength(0))).monospacedDigit() } }
+                        HStack { Text(format.name.uppercased()).font(.headline);Spacer();if let progress=primaryActivity?.progress { Text(progress,format:.percent.precision(.fractionLength(0))).monospacedDigit() } }
                     }
-                    if let progress=activity?.progress { ProgressView(value:progress).tint(.white) }
-                    if let locator=activity?.locator, let page=locator.page, let count=locator.page_count {
+                    if let progress=primaryActivity?.progress { ProgressView(value:progress).tint(.white) }
+                    if let locator=primaryActivity?.locator, let page=locator.page, let count=locator.page_count {
                         Text(L10n.format("Page %lld of %lld",Int64(page+1),Int64(count))).font(.caption)
                     }
-                    if let timestamp=activity?.updated_at { HStack { Text(L10n.text("Last read"));Text(Date(timeIntervalSince1970:timestamp),style:.relative) }.font(.caption).opacity(0.85) }
+                    if let timestamp=primaryActivity?.updated_at { HStack { Text(L10n.text("Last read"));Text(Date(timeIntervalSince1970:timestamp),style:.relative) }.font(.caption).opacity(0.85) }
                 }.foregroundStyle(.white).padding(22).frame(maxWidth:.infinity,minHeight:isPhone ? 150:180,alignment:.leading)
                     .background(LibraryStyle.accent.gradient,in:RoundedRectangle(cornerRadius:18))
             }.buttonStyle(.plain).disabled(primaryFormat == nil || preparingReader).accessibilityIdentifier("continueReading")
+            if let format=primaryFormat {
+                HStack(spacing:6) {
+                    if case .saved = model.downloadState(book:book,format:format.name) {
+                        Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
+                        Text(L10n.text("Available offline"))
+                    } else { Image(systemName:"doc.text");formatSize(format) }
+                    Spacer(minLength:8)
+                    Button {showFormats=true} label: { Image(systemName:"chevron.down").padding(4) }
+                        .accessibilityLabel(L10n.text("Other formats")).accessibilityIdentifier("chooseReadingFormat")
+                }.font(.caption).foregroundStyle(.secondary)
+                if case .downloading(let progress)=model.downloadState(book:book,format:format.name) {
+                    HStack {
+                        ProgressView()
+                        Text(ByteCountFormatter.string(fromByteCount:progress.received,countStyle:.file)).font(.caption)
+                        Spacer()
+                        Button(L10n.text("Cancel")) {openPDFWhenReady=false;openEPUBWhenReady=false;model.cancelDownload(book:book,format:format.name)}
+                    }
+                }
+                if case .failed(let message)=model.downloadState(book:book,format:format.name) {
+                    Text(message).font(.caption).foregroundStyle(.red)
+                }
+            }
             if let activityError { Text(activityError).font(.caption).foregroundStyle(.secondary) }
-            else { Text(L10n.text("Your reading position follows you across devices.")).font(.caption).foregroundStyle(.secondary) }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func loadActivity() async {
@@ -587,33 +632,39 @@ struct BookDetailPane: View {
         }
     }
 
-    /// 返回格式与文件大小；宽度不足时上下排列，避免长名称和大小相互挤压。
-    /// - Parameter detail: 当前书籍已验证的详情。
-    /// - Returns: 提供逐格式下载、进度、重试及本地文件导出的卡片。
+    /// Alternate files and their maintenance actions are secondary to the current reading format.
     private func formats(_ detail: LibraryBookDetail) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Label(L10n.text("Available formats"), systemImage: "doc.on.doc").font(.title3.bold())
-            ForEach(detail.formats.sorted { ($0.name == "PDF" ? 0 : 1) < ($1.name == "PDF" ? 0 : 1) }) { format in
-                VStack(alignment: .leading, spacing: 14) {
-                  HStack(alignment: .center, spacing: 14) {
-                    Image(systemName: "doc.text").font(.title3).foregroundStyle(LibraryStyle.accent).accessibilityHidden(true)
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            Text(format.name).font(.headline)
-                            Spacer(minLength: 20)
-                            formatSize(format)
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(format.name).font(.headline)
-                            formatSize(format)
-                        }
+        List {
+            ForEach(detail.formats.sorted { $0.name < $1.name }) { format in
+                Section {
+                    if ["PDF","EPUB"].contains(format.name.uppercased()) {
+                        Button {
+                            selectedFormatName=format.name.uppercased()
+                            UserDefaults.standard.set(selectedFormatName,forKey:formatPreferenceKey)
+                            openPDFWhenReady=false;openEPUBWhenReady=false;showFormats=false
+                        } label: {
+                            HStack(spacing:12) {
+                                Image(systemName:format.name.uppercased() == "PDF" ? "doc.richtext":"book")
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(format.name.uppercased()).font(.headline)
+                                    formatSize(format).font(.caption)
+                                }
+                                Spacer()
+                                if primaryFormat?.name.uppercased() == format.name.uppercased() {
+                                    Image(systemName:"checkmark.circle.fill")
+                                } else { Text(L10n.text("Use this format")).font(.subheadline) }
+                            }.padding(.vertical,4)
+                        }.buttonStyle(.plain).accessibilityIdentifier("chooseFormat-\(format.name)")
+                    } else {
+                        HStack {Text(format.name).font(.headline);Spacer();formatSize(format)}
                     }
-                  }
-                  downloadControls(format)
-                }.padding(16).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                    downloadControls(format)
+                }
             }
-            if detail.formats.isEmpty { Text(L10n.text("No files available")).foregroundStyle(.secondary) }
-        }.padding(panelPadding).frame(maxWidth: .infinity, alignment: .leading).libraryPanel()
+            if detail.formats.isEmpty {Text(L10n.text("No files available"))}
+        }
+        .navigationTitle(L10n.text("Other formats")).navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button(L10n.text("Done")) {showFormats=false} }
     }
 
     private var preparedEPUB: URL? {

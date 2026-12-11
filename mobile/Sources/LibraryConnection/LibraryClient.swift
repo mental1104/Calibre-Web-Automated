@@ -79,6 +79,7 @@ public final class LibraryClient {
     // Companion 端点独立要求 Basic，Cookie 不能代替。仅在本对象内存中保存，断开时清除。
     private var companionAuthorization: String?
     private var annotationCSRF: String?
+    private var annotationSupportsGzip = false
     public var hasAuthenticatedSession: Bool {companionAuthorization != nil}
 
     public func librarySnapshot() async throws -> LibrarySnapshot {
@@ -426,6 +427,13 @@ public final class LibraryClient {
         if let body {
             guard let annotationCSRF else { throw LibraryReadError.sessionExpired }
             request.httpMethod = "PUT"; request.httpBody = body
+            if annotationSupportsGzip, path.contains("/pdf/"), body.count >= 32_768 {
+                let compressed = try await Task.detached(priority:.utility) { try AnnotationCompression.gzip(body) }.value
+                if compressed.count < body.count {
+                    request.httpBody = compressed
+                    request.setValue("gzip",forHTTPHeaderField:"Content-Encoding")
+                }
+            }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(annotationCSRF, forHTTPHeaderField: "X-CSRFToken")
             request.setValue(server.appendingPathComponent("login").absoluteString, forHTTPHeaderField: "Referer")
@@ -449,8 +457,11 @@ public final class LibraryClient {
         }
         guard response.statusCode == 200, response.url?.path == request.url?.path,
               response.mimeType == "application/json" else { throw PDFAnnotationError.invalidResponse }
-        struct Token: Decodable { let csrf_token:String? }
-        if let token=(try? JSONDecoder().decode(Token.self,from:data))?.csrf_token,!token.isEmpty { annotationCSRF=token }
+        struct Token: Decodable { let csrf_token:String?; let request_encodings:[String]? }
+        if let capability=try? JSONDecoder().decode(Token.self,from:data) {
+            if let token=capability.csrf_token,!token.isEmpty { annotationCSRF=token }
+            if let encodings=capability.request_encodings { annotationSupportsGzip=encodings.contains("gzip") }
+        }
         return data
     }
 

@@ -98,7 +98,19 @@ private final class PDFChromeTapDelegate: NSObject, UIGestureRecognizerDelegate 
 
 final class ReadingPDFView: PDFView {
     weak var reading: PDFReadingController?
-    private var fingerScrollDefaults: [ObjectIdentifier:(UIScrollView,Int)] = [:]
+    private struct ScrollDefaults {
+        let view: UIScrollView
+        let minimumTouches: Int
+        let scrolling: Bool
+        let pinchEnabled: Bool?
+    }
+    private var fingerScrollDefaults: [ObjectIdentifier: ScrollDefaults] = [:]
+    private var handwritingNavigation: (isPhone: Bool, editing: Bool)?
+    private var pencilIsDown = false
+    private var pencilCooldown: Task<Void,Never>?
+    #if DEBUG
+    private(set) var pageNavigationCount = 0
+    #endif
     private var previousSize = CGSize.zero
     private var activeLayout: PDFReadingLayout?
     private var activeFit: PDFReadingFit?
@@ -117,18 +129,57 @@ final class ReadingPDFView: PDFView {
             timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.recordProgress() }
         }
     }
-    deinit { timer?.invalidate() }
+    deinit { timer?.invalidate();pencilCooldown?.cancel() }
+    /// iPad fingers navigate between Pencil strokes; protect ink plus a short palm-rejection grace period.
+    /// iPhone keeps its established one-finger ink / two-finger navigation policy.
     func setFingerDrawing(isPhone: Bool, editing: Bool) {
-        if !isPhone || !editing {
-            for (_,entry) in fingerScrollDefaults { entry.0.panGestureRecognizer.minimumNumberOfTouches=entry.1 }
-            fingerScrollDefaults.removeAll();return
+        handwritingNavigation = (isPhone, editing)
+        if !editing || isPhone {pencilCooldown?.cancel();pencilCooldown=nil;pencilIsDown=false}
+        applyHandwritingNavigation()
+    }
+    func pencilBegan() {
+        guard handwritingNavigation?.isPhone == false,handwritingNavigation?.editing == true else {return}
+        pencilCooldown?.cancel();pencilCooldown=nil;pencilIsDown=true
+        applyHandwritingNavigation()
+    }
+    func pencilEnded() {
+        guard handwritingNavigation?.isPhone == false,handwritingNavigation?.editing == true else {return}
+        pencilIsDown=false;pencilCooldown?.cancel()
+        pencilCooldown=Task { [weak self] in
+            do {try await Task.sleep(for:.milliseconds(350));try Task.checkCancellation()} catch{return}
+            guard let self else{return};self.pencilCooldown=nil;self.applyHandwritingNavigation()
         }
-        func visit(_ node:UIView) {
+    }
+    #if DEBUG
+    override func go(to page: PDFPage) { pageNavigationCount += 1;super.go(to:page) }
+    #endif
+    private func applyHandwritingNavigation() {
+        guard let policy = handwritingNavigation else { return }
+        if !policy.editing || (!policy.isPhone && !pencilIsDown && pencilCooldown == nil) {
+            for entry in fingerScrollDefaults.values {
+                entry.view.panGestureRecognizer.minimumNumberOfTouches = entry.minimumTouches
+                entry.view.isScrollEnabled = entry.scrolling
+                if let enabled = entry.pinchEnabled { entry.view.pinchGestureRecognizer?.isEnabled = enabled }
+            }
+            fingerScrollDefaults.removeAll()
+            return
+        }
+        func visit(_ node: UIView) {
+            // PencilKit owns its drawing gestures; only lock PDFKit's navigation containers.
             if node is PKCanvasView { return }
-            if let scroll=node as? UIScrollView {
-                let key=ObjectIdentifier(scroll)
-                if fingerScrollDefaults[key] == nil { fingerScrollDefaults[key]=(scroll,scroll.panGestureRecognizer.minimumNumberOfTouches) }
-                if scroll.panGestureRecognizer.minimumNumberOfTouches != 2 {scroll.panGestureRecognizer.minimumNumberOfTouches=2}
+            if let scroll = node as? UIScrollView {
+                let key = ObjectIdentifier(scroll)
+                if fingerScrollDefaults[key] == nil {
+                    fingerScrollDefaults[key] = ScrollDefaults(view:scroll,
+                        minimumTouches:scroll.panGestureRecognizer.minimumNumberOfTouches,
+                        scrolling:scroll.isScrollEnabled, pinchEnabled:scroll.pinchGestureRecognizer?.isEnabled)
+                }
+                if policy.isPhone {
+                    if scroll.panGestureRecognizer.minimumNumberOfTouches != 2 { scroll.panGestureRecognizer.minimumNumberOfTouches = 2 }
+                } else {
+                    if scroll.isScrollEnabled { scroll.isScrollEnabled = false }
+                    if scroll.pinchGestureRecognizer?.isEnabled == true { scroll.pinchGestureRecognizer?.isEnabled = false }
+                }
             }
             for child in node.subviews { visit(child) }
         }
@@ -158,15 +209,24 @@ final class ReadingPDFView: PDFView {
         restore(anchor, fit: true)
     }
     override func layoutSubviews() {
+        let oldSize = previousSize
         let changed = bounds.size != previousSize && bounds.width > 0 && bounds.height > 0
         let oldAnchor = changed && previousSize != .zero ? snapshot(viewport: previousSize) : nil
         let oldPage = currentPage
         previousSize = bounds.size
         super.layoutSubviews()
         if changed, document != nil {
-            if reading != nil { restore(pendingAnchor ?? oldAnchor ?? reading?.restoredLocation, fit: true) }
+            if reading != nil {
+                if !reflowing,oldSize != .zero,abs(oldSize.width-bounds.width)<0.5,activeFit != nil,
+                   let anchor=oldAnchor,let page=document?.page(at:anchor.page) {
+                    // Toolbars change viewport height, not the PDF's fitted scale or destination.
+                    // Re-center synchronously; go(to:) would flash the page's top for 150 ms.
+                    UIView.performWithoutAnimation {center(anchor,on:page)}
+                } else {restore(pendingAnchor ?? oldAnchor ?? reading?.restoredLocation,fit:true)}
+            }
             else { autoScales = true; if let oldPage { go(to: oldPage) } }
         }
+        applyHandwritingNavigation()
         (pageOverlayViewProvider as? HandwritingOverlayProvider)?.layoutOverlays()
         // Preserve native double-tap zoom; a single tap should wait for it to fail.
         func requireDoubleTap(_ view: UIView) {
@@ -211,6 +271,9 @@ final class ReadingPDFView: PDFView {
     func restoreAfterDocumentChange(_ anchor: PDFReadingLocation?) { restore(anchor, fit: true) }
     private func restore(_ anchor: PDFReadingLocation?, fit: Bool, targetPage: PDFPage? = nil) {
         guard let document else { return }
+        #if DEBUG
+        PencilViewportTrace.shared.record("pdf.restore")
+        #endif
         pendingAnchor = anchor
         reflowing = true; restoreGeneration += 1
         let generation = restoreGeneration

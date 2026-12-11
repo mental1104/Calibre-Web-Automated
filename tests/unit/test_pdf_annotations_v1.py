@@ -1,5 +1,7 @@
 """Behavioral contract tests using synthetic PDFs and an isolated SQLite database."""
 import base64
+import gzip
+import sqlite3
 import hashlib
 import importlib
 import json
@@ -148,6 +150,57 @@ class AnnotationContractTests(unittest.TestCase):
     def test_vector_clip_paths_are_accepted(self):
         svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500.0 700.0"><defs><clipPath id="c1" clipPathUnits="userSpaceOnUse"><path d="M0 0 L20 0 L20 20 Z" clip-rule="evenodd"/></clipPath></defs><g transform="matrix(1 0 0 1 10 10)" clip-path="url(#c1)"><path fill="#ff0000" d="M0 0 L30 30 Z"/></g></svg>'
         self.assertEqual(self.client.put(self.page_url, json=self.payload(svg=svg)).status_code, 200)
+
+
+    def test_gzip_upload_response_and_plaintext_replay_are_identical(self) -> None:
+        """验证压缩上传、压缩回读与明文幂等重试保持相同 envelope。"""
+        payload = self.payload(svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500.0 700.0">' + '<path fill="#ff0000" d="M10 10h1v1Z"/>' * 300 + '</svg>')
+        raw = json.dumps(payload).encode()
+        compressed = gzip.compress(raw)
+        self.assertIn('gzip', self.document['request_encodings'])
+        saved = self.client.put(self.page_url, data=compressed, content_type='application/json', headers={'Content-Encoding':'gzip'})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.put(self.page_url, json=payload).json, saved.json)
+        fetched = self.client.get(self.page_url, headers={'Accept-Encoding':'gzip'})
+        self.assertEqual(fetched.headers['Content-Encoding'], 'gzip')
+        self.assertEqual(json.loads(gzip.decompress(fetched.data)), saved.json)
+        self.assertLess(len(fetched.data), len(raw) / 4)
+
+    def test_gzip_limits_corruption_and_unknown_encodings(self) -> None:
+        """验证损坏、超限和未知编码不能创建批注修订。"""
+        self.assertEqual(self.client.put(self.page_url, data=b'broken', content_type='application/json', headers={'Content-Encoding':'gzip'}).status_code, 400)
+        self.assertEqual(self.client.put(self.page_url, data=gzip.compress(b'x'*16_000_001), content_type='application/json', headers={'Content-Encoding':'gzip'}).status_code, 413)
+        self.assertEqual(self.client.put(self.page_url, data=b'{}', content_type='application/json', headers={'Content-Encoding':'br'}).status_code, 415)
+        self.assertEqual(self.client.get(self.page_url).json['revision'], 0)
+
+    def test_storage_compression_preserves_history_and_legacy_json(self) -> None:
+        """验证新记录压缩后仍可回读，旧 JSON 记录仍支持幂等重试。"""
+        payload = self.payload(svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500.0 700.0">' + '<path fill="#ff0000" d="M10 10h1v1Z"/>' * 300 + '</svg>')
+        saved = self.client.put(self.page_url, json=payload).json
+        db = sqlite3.connect(self.root/'annotations.sqlite')
+        try:
+            value = db.execute('select envelope from revisions').fetchone()[0]
+            self.assertIsInstance(value, bytes)
+            self.assertLess(len(value), len(json.dumps(saved))/4)
+            self.assertEqual(store_module._EnvelopeStorage.decode(value), saved)
+            db.execute('update revisions set envelope=?', (json.dumps(saved),))
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(self.client.get(self.page_url).json, saved)
+        self.assertEqual(self.client.put(self.page_url, json=payload).json, saved)
+
+    def test_dense_handwriting_above_previous_svg_limit(self) -> None:
+        """验证密集笔迹超过旧 4 MB 限额后仍可压缩上传、回读及幂等重试。"""
+        path = '<path fill="#ff0000" d="' + 'M10 10h1v1h-1Z ' * 75000 + '"/>'
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500.0 700.0">' + path * 5 + '</svg>'
+        self.assertGreater(len(svg), 4_000_000)
+        payload = self.payload(svg=svg)
+        raw = json.dumps(payload).encode()
+        saved = self.client.put(self.page_url, data=gzip.compress(raw), content_type='application/json', headers={'Content-Encoding':'gzip'})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get(self.page_url).json['svg'], svg)
+        self.assertEqual(self.client.put(self.page_url, json=payload).json, saved.json)
 
 
 if __name__ == '__main__':

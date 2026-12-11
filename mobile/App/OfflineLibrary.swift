@@ -380,6 +380,7 @@ struct LibraryPDFReader: View {
     private var currentPage: Int { reading.currentPage }
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     @StateObject private var handwriting: PDFHandwritingModel
+    @ScaledMetric(relativeTo: .caption) private var annotationStatusHeight: CGFloat = 24
     @State private var confirmClear = false
     @State private var resolveConflict = false
     @Environment(\.scenePhase) private var scenePhase
@@ -410,7 +411,12 @@ struct LibraryPDFReader: View {
                                             drawingControls
                                         }
                                         if annotationContext != nil {
-                                            if let annotationContext { AnnotationSyncBadge(context:annotationContext,format:"PDF") }
+                                            if let annotationContext {
+                                                // Spinner and cloud glyph have different intrinsic heights.
+                                                // A status update must never resize and re-anchor the PDF.
+                                                AnnotationSyncBadge(context:annotationContext,format:"PDF")
+                                                    .frame(height:annotationStatusHeight)
+                                            }
                                         }
                                         if annotationContext != nil && (handwriting.hasConflicts || !handwriting.ready) {
                                             Text(handwriting.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("handwritingStatus")
@@ -421,7 +427,7 @@ struct LibraryPDFReader: View {
                                                 Button(L10n.format("Back to page %lld", Int64(page)),systemImage:"arrow.uturn.backward") { reading.returnToPreviousPosition() }
                                                     .font(.caption).accessibilityIdentifier("pdfReturnToPosition")
                                             } else {
-                                                Text(handwriting.editing ? L10n.text(isPhone ? "Draw with one finger · move with two" : "Apple Pencil · switch to Read to browse") : (reading.layout == .continuous ? L10n.text("Scroll to read") : L10n.text("Swipe to turn pages")))
+                                                Text(handwriting.editing ? L10n.text(isPhone ? "Draw with one finger · move with two" : "Apple Pencil · lift the pen to scroll with a finger") : (reading.layout == .continuous ? L10n.text("Scroll to read") : L10n.text("Swipe to turn pages")))
                                                     .font(.caption).foregroundStyle(.secondary)
                                             }
                                             Spacer()
@@ -444,7 +450,7 @@ struct LibraryPDFReader: View {
                                            description: Text(L10n.text("The file may be damaged or password-protected.")))
                 }
             }
-            .safeAreaInset(edge:.top) { if let sync=reading.progressSync { ReadingSyncBanner(sync:sync) } }
+            .overlay(alignment:.top) { if let sync=reading.progressSync { ReadingSyncBanner(sync:sync) } }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {

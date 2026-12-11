@@ -1,13 +1,17 @@
 """Authenticated PDF annotation API. No Apple SDK or PDF rewriting on the server."""
+import gzip
+import json
+import zlib
 import hashlib
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from pypdf import PdfReader
 
-from .annotation_store import AnnotationStore, WebAnnotationStore, RevisionConflict
+from .annotation_store import AnnotationStore, WebAnnotationStore, RevisionConflict, decompress_annotation
 
 
 @lru_cache(maxsize=16)
@@ -54,10 +58,53 @@ def build_blueprint(resolve_pdf, user_id, database_path):
         return (str(owner), book_uuid, document), None
 
     @api.after_request
-    def private(response):
+    def private(response: Response) -> Response:
+        """为本蓝图响应保留私有缓存规则，并按客户端协商压缩较大正文。
+
+        Args:
+            response: Flask 生成的响应；原位更新正文及相关头部。
+        Returns:
+            同一响应对象，状态码、JSON/SVG 含义和鉴权规则保持不变。
+        """
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
+        if (response.status_code == 200 and request.accept_encodings['gzip'] > 0
+                and not response.headers.get('Content-Encoding')):
+            raw = response.get_data()
+            if len(raw) >= 1024:
+                compressed = gzip.compress(raw, compresslevel=6, mtime=0)
+                if len(compressed) < len(raw):
+                    response.set_data(compressed)
+                    response.headers['Content-Encoding'] = 'gzip'
+                    response.vary.add('Accept-Encoding')
         return response
+
+    def upload_payload(limit: int) -> tuple[dict[str, Any] | None, tuple[Response, int] | None]:
+        """在 HTTP 边界将明文或 gzip 正文恢复为现有 store 使用的 JSON 对象。
+
+        Args:
+            limit: 当前端点压缩前、解压后共用的既有字节上限。
+        Returns:
+            成功为 (payload, None)；失败为 (None, Flask 错误响应及状态码)。
+        """
+        if request.content_length is None or request.content_length > limit:
+            return None, (jsonify(error='payload_too_large'), 413)
+        encoding = request.headers.get('Content-Encoding', 'identity').lower()
+        if encoding not in ('identity', 'gzip'):
+            return None, (jsonify(error='unsupported_content_encoding'), 415)
+        try:
+            data = request.get_data()
+            if encoding == 'gzip':
+                data = decompress_annotation(data, limit)
+            payload = json.loads(data)
+        except ValueError as error:
+            code = str(error)
+            return None, (jsonify(error='payload_too_large' if code == 'payload_too_large' else 'invalid_payload'), 413 if code == 'payload_too_large' else 400)
+        except zlib.error:
+            return None, (jsonify(error='invalid_gzip'), 400)
+        if not isinstance(payload, dict):
+            return None, (jsonify(error='invalid_payload'), 400)
+        return payload, None
 
     @api.errorhandler(ValueError)
     def invalid(error):
@@ -71,7 +118,7 @@ def build_blueprint(resolve_pdf, user_id, database_path):
             return error
         owner, book, document = value
         from flask_wtf.csrf import generate_csrf
-        return jsonify(book_uuid=book, owner=owner,
+        return jsonify(book_uuid=book, owner=owner, request_encodings=['gzip'],
                        csrf_token=generate_csrf() if 'csrf' in current_app.extensions else None, **document)
 
     @api.get('/books/<int:book_id>/pdf/<version>/pages')
@@ -96,11 +143,9 @@ def build_blueprint(resolve_pdf, user_id, database_path):
             result = store.get(owner, book, version, page)
             return jsonify(result or dict(schema_version=1, revision=0, file_version=version,
                                           page=page, geometry=geometry, drawing='', svg=''))
-        if request.content_length is None or request.content_length > 16_000_000:
-            return jsonify(error='payload_too_large'), 413
-        payload = request.get_json()
-        if not isinstance(payload, dict):
-            return jsonify(error='invalid_payload'), 400
+        payload, error = upload_payload(16_000_000)
+        if error:
+            return error
         try:
             result = store.save(owner, book, version, page, payload, geometry)
         except RevisionConflict as conflict:
@@ -145,11 +190,9 @@ def build_blueprint(resolve_pdf, user_id, database_path):
         geometry = document['pages'][page]
         if request.method == 'GET':
             return jsonify(store.get(owner, book, version, page) or dict(schema_version=1, revision=0, file_version=version, page=page, geometry=geometry, items=[], svg=''))
-        if request.content_length is None or request.content_length > 1_000_000:
-            return jsonify(error='payload_too_large'), 413
-        payload = request.get_json(silent=True)
-        if not isinstance(payload, dict):
-            return jsonify(error='invalid_payload'), 400
+        payload, error = upload_payload(1_000_000)
+        if error:
+            return error
         try:
             return jsonify(store.save(owner, book, version, page, payload, geometry))
         except RevisionConflict as conflict:

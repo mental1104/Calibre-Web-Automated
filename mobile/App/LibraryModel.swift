@@ -266,14 +266,21 @@ final class LibraryModel: ObservableObject {
     /// 重载第一页或追加下一页；每次新搜索生成独立编号，取消或旧请求不改变新状态。
     /// - Parameter append: true 追加当前查询下一页；false 以当前搜索框内容重新查询。
     func load(append: Bool = false) async {
+        if append && (isLoading || !canLoadMore || errorMessage != nil) { return }
         if !categoriesLoaded { await loadCategories() }
         if let local,indexState != nil {
+            if append && (isLoading || !canLoadMore) { return }
+            if !append { generation += 1 }
             let category=selectedCategory,shelf=selectedShelf,favoriteOnly=showingFavorites,query=search.trimmingCharacters(in:.whitespacesAndNewlines),requestGeneration=generation
             let offset=append ? books.count:0
+            // 定时刷新保留已加载范围，避免滚动途中缩回第一页；追加期间只允许一个读取。
+            let limit=append ? 30:max(30,books.count)
+            isLoading=true;failedAppend=append
+            defer { if generation == requestGeneration { isLoading=false } }
             do {
-                let page=try await local.page(category:category,shelf:shelf,favorites:favoriteOnly,query:query,offset:offset)
+                let page=try await local.page(category:category,shelf:shelf,favorites:favoriteOnly,query:query,offset:offset,limit:limit)
                 guard generation==requestGeneration,selectedCategory==category,selectedShelf==shelf,showingFavorites==favoriteOnly,search.trimmingCharacters(in:.whitespacesAndNewlines)==query else{return}
-                books=(append ? books:[])+page.books;total=page.total;canLoadMore=books.count<total;errorMessage=nil;isLoading=false
+                books=(append ? books:[])+page.books;total=page.total;canLoadMore=books.count<total;errorMessage=nil
                 await loadShelves()
                 if syncTask == nil {Task{await synchronizeMetadata()}}
             } catch {errorMessage=L10n.text("Could not read the local library index.")}
@@ -334,8 +341,16 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// visibleBook 进入可见范围时预取后续页；最后十本开始加载，失败后交由显式重试。
+    func loadMoreIfNeeded(visibleBook: LibraryBook) async {
+        guard canLoadMore,!isLoading,errorMessage == nil,
+              let index=books.firstIndex(where:{$0.id == visibleBook.id}),
+              index >= max(0,books.count-10) else{return}
+        await load(append:true)
+    }
+
     /// 重试上次失败的操作，避免刷新失败后误追加下一页。
-    func retry() async { await load(append: failedAppend) }
+    func retry() async { errorMessage=nil;await load(append: failedAppend) }
 
     /// 读取选中书籍的实际详情；调用者负责取消旧选择对应的任务。
     /// - Parameter book: 当前选中的书目。

@@ -13,7 +13,13 @@ struct PDFAnnotationContext {
 
 /// Export PencilKit's rendered ink and eraser mask, including translucent marker and pencil texture.
 enum HandwritingSVG {
-    static func number(_ value: CGFloat) -> String { String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), Double(value)) }
+    static func number(_ value: CGFloat) -> String {
+        // Keep identical four-decimal precision without wasting upload budget on trailing zeroes.
+        var result=String(format:"%.4f",locale:Locale(identifier:"en_US_POSIX"),Double(value))
+        while result.last == "0" {result.removeLast()}
+        if result.last == "." {result.removeLast()}
+        return result == "-0" ? "0" : result
+    }
     static func path(_ path: CGPath) -> String {
         var commands: [String] = []
         path.applyWithBlock { element in
@@ -32,13 +38,14 @@ enum HandwritingSVG {
     }
     /// Trace the rendered solid ink at quarter-point resolution. Only handwriting is sampled,
     /// never the PDF page; the SVG contains filled vector paths, not embedded raster images.
+    /// 将 drawing 按 geometry 导出惰性矢量 SVG；为密集笔迹保留上限，正文与笔迹归档合计仍受 16 MB 请求限制。
     static func export(_ drawing: PKDrawing, geometry: PDFPageGeometry) throws -> String {
         var body = ""
         for stroke in drawing.strokes {
             try Task.checkCancellation()
             guard [.pen, .pencil, .marker].contains(stroke.ink.inkType) else { throw PDFAnnotationError.invalidResponse }
             body += try autoreleasepool { try vectorStroke(stroke, geometry: geometry) }
-            guard body.utf8.count <= 3_990_000 else { throw PDFAnnotationError.invalidResponse }
+            guard body.utf8.count <= 11_990_000 else { throw PDFAnnotationError.invalidResponse }
         }
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(geometry.width) \(geometry.height)\">\(body)</svg>"
     }
@@ -114,6 +121,7 @@ struct LocalHandwriting: Codable {
 private actor HandwritingRenderer {
     private var cache: [String:String] = [:]
     private var bytes = 0
+    /// 复用逐笔缓存导出 drawing；geometry 为页面坐标，返回 SVG，超出有界正文预算时抛错。
     func render(_ drawing: PKDrawing, geometry: PDFPageGeometry) throws -> String {
         var body = ""
         let shape = try JSONEncoder().encode(geometry)
@@ -130,7 +138,7 @@ private actor HandwritingRenderer {
                 cache[key]=path;bytes += path.utf8.count
             }
             body += path
-            guard body.utf8.count <= 3_990_000 else {throw PDFAnnotationError.invalidResponse}
+            guard body.utf8.count <= 11_990_000 else {throw PDFAnnotationError.invalidResponse}
         }
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(geometry.width) \(geometry.height)\">\(body)</svg>"
     }
@@ -170,6 +178,7 @@ final class PDFHandwritingModel: ObservableObject {
     private var synchronizeAgain=false
     private var syncKey: String?
     private var conflicts: [Int: Int] = [:]
+    private var conflictRetries: [Int: Int] = [:]
     private var damaged = Set<Int>()
     private var failedWrites = Set<Int>()
     private var started = false
@@ -325,6 +334,7 @@ final class PDFHandwritingModel: ObservableObject {
         if let synchronization {synchronizeAgain=true;await synchronization.value;return}
         let task=Task {
             defer{self.synchronization=nil}
+            self.conflictRetries.removeAll()
             repeat {
                 self.synchronizeAgain=false
                 while await self.performSync() {}
@@ -336,7 +346,6 @@ final class PDFHandwritingModel: ObservableObject {
     private func performSync() async -> Bool {
         await flushAndWait()
         guard canSync, let context, let client = context.client else { return false }
-        if !conflicts.isEmpty { AnnotationSyncCenter.shared.failed(syncKey,error:status,conflict:true);return false }
         busy = true
         defer { busy = false; hasConflicts = !conflicts.isEmpty }
         guard failedWrites.isEmpty else { AnnotationSyncCenter.shared.failed(syncKey,error:status);return false }
@@ -344,6 +353,11 @@ final class PDFHandwritingModel: ObservableObject {
         status = L10n.text("Syncing handwriting…")
         do {
             let remote = try await client.annotationDocument(bookID: context.book.id)
+            #if DEBUG
+            PencilViewportTrace.shared.syncMetadata(["localVersion":version,"remoteVersion":remote.file_version,
+                "sameBook":remote.book_uuid.lowercased() == context.book.uuid.lowercased(),"localPages":document.pageCount,
+                "remotePages":remote.page_count,"sameGeometry":remote.page_count == document.pageCount && remote.pages.enumerated().allSatisfy { $0.offset < document.pageCount && $0.element == geometry($0.offset) }])
+            #endif
             guard remote.book_uuid.lowercased() == context.book.uuid.lowercased(), remote.file_version == version else { throw PDFAnnotationError.differentPDF }
             let index = try await client.annotationIndex(bookID: context.book.id, version: version)
             let remoteRevisions = Dictionary(uniqueKeysWithValues: index.pages.map { ($0.page,$0.revision) })
@@ -383,6 +397,13 @@ final class PDFHandwritingModel: ObservableObject {
                     if records[page]?.dirty != true { try adopt(envelope, page: page) }
                 }
             }
+            // The owner requested local handwriting to win on revision conflicts.
+            // Rebase only after a definite rejection; uncertain writes retain their mutation ID.
+            for page in conflicts.keys.sorted() {
+                guard (conflictRetries[page] ?? 0) < 3 else { continue }
+                try await rebaseLocalConflict(page)
+                conflictRetries[page,default:0] += 1
+            }
             // Desktop objects have their own revision stream; never decode them as PencilKit drawings.
             let webIndex = try await client.webAnnotationIndex(bookID: context.book.id, version: version)
             for entry in webIndex.pages where entry.page >= 0 && entry.page < document.pageCount {
@@ -416,6 +437,21 @@ final class PDFHandwritingModel: ObservableObject {
     func busyForCheck(_ value:Bool) {busy=value}
     func mutationForCheck(_ page: Int) -> String? { records[page]?.mutation }
     #endif
+    /// Keep both recovery copies, then submit the latest local drawing against the fresh cloud head.
+    private func rebaseLocalConflict(_ page: Int) async throws {
+        guard let context, let client=context.client, let directory else { throw PDFAnnotationError.invalidResponse }
+        let remote=try await client.annotationPage(bookID:context.book.id,version:version,page:page)
+        guard remote.file_version == version, remote.page == page, remote.geometry == geometry(page) else { throw PDFAnnotationError.differentPDF }
+        await flushAndWait()
+        guard failedWrites.isEmpty, var next=records[page], next.dirty else { throw PDFAnnotationError.invalidResponse }
+        let backup=directory.appendingPathComponent("conflicts")
+        try FileManager.default.createDirectory(at:backup,withIntermediateDirectories:true)
+        let identifier="\(page)-\(UUID().uuidString)"
+        try JSONEncoder().encode(next).write(to:backup.appendingPathComponent(identifier+"-local.json"),options:.atomic)
+        try JSONEncoder().encode(remote).write(to:backup.appendingPathComponent(identifier+"-cloud.json"),options:.atomic)
+        next.revision=remote.revision;next.mutation=UUID().uuidString;next.pending=nil;next.dirty=true
+        try write(next,page:page);records[page]=next;conflicts.removeValue(forKey:page)
+    }
     /// Explicit conflict resolution preserves a recovery copy before replacing either visible head.
     func resolveConflicts(keepLocal: Bool) async {
         guard let context, let client = context.client, !busy else { return }
@@ -440,6 +476,59 @@ final class PDFHandwritingModel: ObservableObject {
         } catch { busy = false; status = error.localizedDescription }
     }
 }
+
+#if DEBUG
+/// On-device Pencil diagnostics contain viewport geometry only, never stroke points or credentials.
+@MainActor
+final class PencilViewportTrace {
+    static let shared = PencilViewportTrace()
+    private weak var canvas: PKCanvasView?
+    private weak var pdfView: PDFView?
+    private var timer: Timer?
+    private var stop: Task<Void,Never>?
+    private var rows: [[String:Any]] = []
+    private var started = Date()
+    private var output: URL { FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("pencil-viewport.json") }
+    func begin(_ canvas: PKCanvasView, view: PDFView?) {
+        guard ProcessInfo.processInfo.arguments.contains("--trace-pencil") else {return}
+        stop?.cancel();timer?.invalidate()
+        self.canvas=canvas;self.pdfView=view
+        if rows.isEmpty { started=Date() }
+        record("pencil.begin")
+        timer=Timer.scheduledTimer(withTimeInterval:1.0/60,repeats:true) { [weak self] _ in self?.record("frame") }
+    }
+    func end() {
+        record("pencil.end")
+        stop=Task { [weak self] in
+            do {try await Task.sleep(for:.milliseconds(800));try Task.checkCancellation()} catch{return}
+            guard let self else{return};self.timer?.invalidate();self.timer=nil;self.record("settled")
+            try? JSONSerialization.data(withJSONObject:self.rows,options:[.sortedKeys]).write(to:self.output,options:.atomic)
+        }
+    }
+    func record(_ event: String) {
+        guard let canvas, let pdfView else {return}
+        func rect(_ value:CGRect) -> [Double] { [value.minX,value.minY,value.width,value.height].map(Double.init) }
+        func point(_ value:CGPoint) -> [Double] { [Double(value.x),Double(value.y)] }
+        var ancestors:[[String:Any]]=[]
+        var ancestor=canvas.superview
+        while let node=ancestor {
+            if let scroll=node as? UIScrollView {ancestors.append(["type":String(describing:type(of:scroll)),"offset":point(scroll.contentOffset),"bounds":rect(scroll.bounds)])}
+            ancestor=node.superview
+        }
+        let row:[String:Any] = ["t":Date().timeIntervalSince(started),"event":event,"page":canvas.tag,
+            "canvasOffset":point(canvas.contentOffset),"canvasBounds":rect(canvas.bounds),"canvasFrame":rect(canvas.frame),
+            "canvasWindowFrame":rect(canvas.convert(canvas.bounds,to:nil)),"pdfWindowFrame":rect(pdfView.convert(pdfView.bounds,to:nil)),
+            "canvasPresentation":rect(canvas.layer.presentation()?.frame ?? canvas.frame),
+            "pdfPresentation":rect(pdfView.layer.presentation()?.frame ?? pdfView.frame),
+            "pdfBounds":rect(pdfView.bounds),"scale":pdfView.scaleFactor,"ancestors":ancestors,"firstResponder":canvas.isFirstResponder]
+        rows.append(row);if rows.count>1800 {rows.removeFirst(rows.count-1800)}
+    }
+    func syncMetadata(_ value:[String:Any]) {
+        let file=output.deletingLastPathComponent().appendingPathComponent("pencil-sync.json")
+        try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]).write(to:file,options:.atomic)
+    }
+}
+#endif
 
 /// Convert three PDF crop-box points through PDFKit into the actual overlay coordinate system.
 /// This handles intrinsic rotation, crop origins, zoom and PDFKit's own view transforms together.
@@ -561,8 +650,23 @@ final class HandwritingOverlayProvider: NSObject, PDFPageOverlayViewProvider, PK
         }.max()
     }
     #endif
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        (overlays[canvasView.tag]?.pdfView as? ReadingPDFView)?.pencilBegan()
+        #if DEBUG
+        PencilViewportTrace.shared.begin(canvasView,view:overlays[canvasView.tag]?.pdfView)
+        #endif
+    }
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        (overlays[canvasView.tag]?.pdfView as? ReadingPDFView)?.pencilEnded()
+        #if DEBUG
+        PencilViewportTrace.shared.end()
+        #endif
+    }
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !applying else { return }
+        #if DEBUG
+        PencilViewportTrace.shared.record("drawing.changed")
+        #endif
         model.changed(canvasView.drawing, page: canvasView.tag)
         canvasView.accessibilityValue = L10n.format("%lld strokes",Int64(canvasView.drawing.strokes.count))
     }
@@ -686,6 +790,86 @@ enum HandwritingDeviceCheck {
                 let view = descendants(hosting.view).compactMap { $0 as? ReadingPDFView }.first
                 let provider = view?.pageOverlayViewProvider as? HandwritingOverlayProvider
                 checks["annotations.navigationLayout"] = (provider?.alignmentError(0) ?? 999) < 0.5
+                restored.editing = true
+                try? await Task.sleep(for: .seconds(1))
+                if let view {
+                    func scrollViews(_ node: UIView) -> [UIScrollView] {
+                        if node is PKCanvasView { return [] }
+                        return (node as? UIScrollView).map { [$0] + node.subviews.flatMap(scrollViews) } ?? node.subviews.flatMap(scrollViews)
+                    }
+                    let scrolls = scrollViews(view)
+                    checks["annotations.iPadMarkupAllowsFingerBetweenStrokes"] = scrolls.contains { $0.isScrollEnabled }
+                    view.pencilBegan()
+                    checks["annotations.iPadPencilLocksNavigation"] = !scrolls.isEmpty && scrolls.allSatisfy { !$0.isScrollEnabled && $0.pinchGestureRecognizer?.isEnabled != true }
+                    view.pencilEnded()
+                    try? await Task.sleep(for:.milliseconds(100))
+                    checks["annotations.palmGracePeriod"] = scrolls.allSatisfy { !$0.isScrollEnabled }
+                    view.pencilBegan();view.pencilEnded()
+                    try? await Task.sleep(for:.milliseconds(450))
+                    checks["annotations.fingerNavigationResumesAfterLift"] = scrolls.contains { $0.isScrollEnabled }
+                    let countBefore=view.pageNavigationCount
+                    let anchorBefore=view.snapshot()
+                    var maxDrift=0.0
+                    for editing in [false,true,false,true] {
+                        restored.editing=editing
+                        for _ in 0..<20 {
+                            try? await Task.sleep(for:.milliseconds(16))
+                            if let before=anchorBefore,let after=view.snapshot(),before.page == after.page {maxDrift=max(maxDrift,abs(before.y-after.y))}
+                        }
+                    }
+                    checks["annotations.modeSwitchDoesNotJumpToPageTop"] = view.pageNavigationCount == countBefore
+                    checks["annotations.modeSwitchKeepsVisualAnchor"] = maxDrift < 0.02
+                    if let sync=view.reading?.progressSync {
+                        let initialFrame=view.convert(view.bounds,to:nil)
+                        var maxDelta:CGFloat=0
+                        for message in [nil,L10n.text("Saved on this device · waiting to sync"),nil,"Viewport regression: retry sync",nil] as [String?] {
+                            sync.messageForViewportCheck(message)
+                            for _ in 0..<15 {
+                                try? await Task.sleep(for:.milliseconds(16))
+                                let frame=view.convert(view.bounds,to:nil)
+                                maxDelta=max(maxDelta,abs(frame.minY-initialFrame.minY),abs(frame.height-initialFrame.height))
+                            }
+                        }
+                        checks["annotations.readingSyncBannerKeepsViewport"] = maxDelta < 0.5
+                    }
+                    let initialSize = view.bounds.size
+                    let initialScale = view.scaleFactor
+                    var sizes: [String] = []
+                    var maxHeightDelta: CGFloat = 0
+                    var maxScaleDelta: CGFloat = 0
+                    let center = AnnotationSyncCenter.shared
+                    let key = center.register(context:context,file:file,format:"PDF",version:sourceHash,retry:{false})
+                    for _ in 0..<3 {
+                        center.editing(key)
+                        for _ in 0..<12 {
+                            try? await Task.sleep(for:.milliseconds(16))
+                            maxHeightDelta = max(maxHeightDelta,abs(view.bounds.height-initialSize.height))
+                            maxScaleDelta = max(maxScaleDelta,abs(view.scaleFactor-initialScale))
+                            if sizes.last != "\(view.bounds.size)" {sizes.append("\(view.bounds.size)")}
+                        }
+                        center.edited(key)
+                        let token = center.begin(key)
+                        for _ in 0..<12 {
+                            try? await Task.sleep(for:.milliseconds(16))
+                            maxHeightDelta = max(maxHeightDelta,abs(view.bounds.height-initialSize.height))
+                            maxScaleDelta = max(maxScaleDelta,abs(view.scaleFactor-initialScale))
+                            if sizes.last != "\(view.bounds.size)" {sizes.append("\(view.bounds.size)")}
+                        }
+                        center.acknowledged(key,token:token,pending:false)
+                        try? await Task.sleep(for:.milliseconds(200))
+                    }
+                    checks["annotations.syncKeepsViewportSize"] = maxHeightDelta < 0.5
+                    checks["annotations.syncKeepsZoom"] = maxScaleDelta < 0.001
+                    let report: [String:Any] = ["sizes":sizes,"initialSize":"\(initialSize)","maxHeightDelta":maxHeightDelta,"maxScaleDelta":maxScaleDelta]
+                    try? JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:root.appendingPathComponent("viewport-diagnostic.json"))
+                    restored.editing = false
+                    try? await Task.sleep(for:.milliseconds(500))
+                    checks["annotations.readRestoresNavigation"] = scrollViews(view).contains { $0.isScrollEnabled }
+                    view.setFingerDrawing(isPhone:true,editing:true)
+                    checks["annotations.phoneTwoFingerNavigation"] = scrollViews(view).allSatisfy { $0.panGestureRecognizer.minimumNumberOfTouches == 2 }
+                    view.setFingerDrawing(isPhone:true,editing:false)
+                    checks["annotations.phoneReadRestoresNavigation"] = scrollViews(view).contains { $0.panGestureRecognizer.minimumNumberOfTouches == 1 }
+                }
                 hosting.dismiss(animated: false)
             } else { checks["annotations.navigationLayout"] = false }
             restored.clear(0)
@@ -1019,6 +1203,21 @@ enum AnnotationAutosyncDeviceCheck {
             await replay.synchronize()
             checks["pdf.uncertainWriteReplaysMutation"]=LibraryUITestProtocol.submittedAnnotationMutations().last == original
             checks["pdf.confirmationShowsSynced"]=AnnotationSyncCenter.shared.state(context:context,format:"PDF")?.phase == .synced
+            // A second client advances the cloud head while the first client still has its old base.
+            let head=try await client.annotationPage(bookID:1,version:version,page:0)
+            let cloudDrawing=PKDrawing(strokes:[stroke(220)])
+            let cloudUpload=PDFAnnotationUpload(baseRevision:head.revision,mutationID:UUID().uuidString,geometry:replay.geometry(0),drawing:cloudDrawing.dataRepresentation(),svg:try HandwritingSVG.export(cloudDrawing,geometry:replay.geometry(0)))
+            let cloud=try await client.saveAnnotation(bookID:1,version:version,page:0,upload:cloudUpload)
+            let localDrawing=PKDrawing(strokes:[stroke(40),stroke(90),stroke(140),stroke(190)])
+            replay.changed(localDrawing,page:0)
+            await replay.synchronize()
+            let resolved=try await client.annotationPage(bookID:1,version:version,page:0)
+            checks["pdf.conflictAutomaticallyKeepsLocal"] = (try PKDrawing(data:resolved.drawing)) == localDrawing && resolved.revision > cloud.revision
+            checks["pdf.conflictClearsAfterConfirmation"] = !replay.hasConflicts && AnnotationSyncCenter.shared.state(context:context,format:"PDF")?.phase == .synced
+            let obsolete=AnnotationSyncCenter.shared.register(context:context,file:pdfFile,format:"PDF",version:"obsolete-version",retry:{false})
+            AnnotationSyncCenter.shared.failed(obsolete,error:"Retained old PDF recovery",conflict:true)
+            _=AnnotationSyncCenter.shared.register(context:context,file:pdfFile,format:"PDF",version:version,retry:{false})
+            checks["pdf.oldVersionDoesNotMaskCurrentReceipt"] = AnnotationSyncCenter.shared.state(context:context,format:"PDF")?.phase == .synced
             let epubDownload=try await client.download(book:book,format:"EPUB") { _ in }
             let epubFile=root.appendingPathComponent("fixture.epub")
             if FileManager.default.fileExists(atPath:epubFile.path){try FileManager.default.removeItem(at:epubFile)}
@@ -1047,6 +1246,30 @@ enum AnnotationAutosyncDeviceCheck {
         } catch { checks["unexpectedFailure"]=false;try? Data(error.localizedDescription.utf8).write(to:root.appendingPathComponent("error.txt")) }
         let report:[String:Any]=["passed":!checks.isEmpty && checks.values.allSatisfy{$0},"checks":checks,"observations":observations]
         if let data=try? JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]) {try? data.write(to:root.appendingPathComponent("result.json"),options:.atomic)}
+    }
+}
+#endif
+
+#if DEBUG
+/// 只读重放本机真实笔迹，验证 SVG 大小与压缩；不会写入笔迹、发起上传或记录账号。
+@MainActor
+enum RealHandwritingExportCheck {
+    /// 从已保留的原始归档生成独立诊断文件；错误保留在报告中，不修改来源。
+    static func run() async {
+        let base=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        let folder=base.appendingPathComponent("Handwriting/v1/7b890a10fbf911feb268b3df124a4077ed4bef2a48dfd41138d9ea7fabf520f7/2a2d0717654d48da7fb6ca44070c1716dd9d3c01403cbbb2cd31b21954e44765")
+        var report:[String:Any]=[:]
+        for page in [18,19] {
+            do {
+                let record=try JSONDecoder().decode(LocalHandwriting.self,from:Data(contentsOf:folder.appendingPathComponent("\(page).json")))
+                let drawing=try PKDrawing(data:record.drawing),geometry=record.geometry
+                let svg=try await Task.detached(priority:.utility) {try HandwritingSVG.export(drawing,geometry:geometry)}.value
+                let packed=try AnnotationCompression.gzip(Data(svg.utf8))
+                report[String(page)]=["strokes":drawing.strokes.count,"svgBytes":svg.utf8.count,"gzipBytes":packed.count,"exceededPreviousLimit":svg.utf8.count>3_990_000]
+            } catch {report[String(page)]=["error":error.localizedDescription]}
+        }
+        let file=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("real-handwriting-export.json")
+        try? JSONSerialization.data(withJSONObject:report,options:.sortedKeys).write(to:file,options:.atomic)
     }
 }
 #endif

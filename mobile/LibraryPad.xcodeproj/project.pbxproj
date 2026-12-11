@@ -115,7 +115,7 @@
             buildSettings = {
                 CODE_SIGN_STYLE = Automatic;
                 DEVELOPMENT_TEAM = 2FASXSF48C;
-                CURRENT_PROJECT_VERSION = 20;
+                CURRENT_PROJECT_VERSION = 28;
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_KEY_CFBundleDisplayName = Library;
@@ -140,7 +140,7 @@
             buildSettings = {
                 CODE_SIGN_STYLE = Automatic;
                 DEVELOPMENT_TEAM = 2FASXSF48C;
-                CURRENT_PROJECT_VERSION = 20;
+                CURRENT_PROJECT_VERSION = 28;
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_KEY_CFBundleDisplayName = Library;

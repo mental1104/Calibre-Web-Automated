@@ -220,6 +220,34 @@ final class LibraryClientTests: XCTestCase {
         XCTAssertEqual(saved.revision, 5)
     }
 
+    func testNegotiatedGzipRetryKeepsOriginalMutationAndJSON() async throws {
+        let connection=try await authenticatedClient()
+        let geometry=PDFPageGeometry(width:500,height:700,crop_box:[30,40,530,740],rotation:90)
+        let svg=String(repeating:"M0 0h1v1Z ",count:10_000)
+        let upload=PDFAnnotationUpload(baseRevision:4,mutationID:UUID().uuidString,geometry:geometry,drawing:Data("archive".utf8),svg:svg)
+        var uploads:[Data]=[]
+        StubProtocol.handler = { request in
+            if request.httpMethod != "PUT" {
+                return .init(url:request.url!,body:#"{"book_uuid":"book","file_version":"version","page_count":0,"pages":[],"request_encodings":["gzip"],"csrf_token":"fresh-token"}"#)
+            }
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Content-Encoding"),"gzip")
+            let decoded=try! AnnotationCompression.gunzip(request.httpBody!)
+            uploads.append(decoded)
+            let value=try! JSONSerialization.jsonObject(with:decoded) as! [String:Any]
+            XCTAssertEqual(value["mutation_id"] as? String,upload.mutation_id)
+            XCTAssertEqual(value["svg"] as? String,svg)
+            if uploads.count == 1 {return .init(url:request.url!,status:400,body:"{}")}
+            let result:[String:Any] = ["schema_version":1,"revision":5,"file_version":"version","page":0,
+                "geometry":["width":500,"height":700,"crop_box":[30,40,530,740],"rotation":90,"coordinate_system":"crop-top-left-unrotated-v1"],
+                "drawing":upload.drawing.base64EncodedString(),"svg":svg]
+            return .init(url:request.url!,body:String(data:try! JSONSerialization.data(withJSONObject:result),encoding:.utf8)!)
+        }
+        _=try await connection.annotationDocument(bookID:1)
+        _=try await connection.saveAnnotation(bookID:1,version:"version",page:0,upload:upload)
+        XCTAssertEqual(uploads.count,2)
+        XCTAssertEqual(uploads.first,uploads.last)
+    }
+
     func testAnnotationConflictAndFileReplacementAreDistinct() async throws {
         let connection = try await authenticatedClient()
         for error in ["revision_conflict", "pdf_version_changed"] {

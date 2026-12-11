@@ -1,5 +1,7 @@
 """Language-neutral annotation envelopes; drawing and SVG publish in one transaction."""
 import base64
+import gzip
+import zlib
 import hashlib
 import json
 import math
@@ -8,6 +10,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from contextlib import contextmanager
+from typing import Any
 
 
 class RevisionConflict(Exception):
@@ -16,8 +19,8 @@ class RevisionConflict(Exception):
 
 
 def validate_svg(text, width, height):
-    """Accept only inert, bounded vector geometry produced by our solid-pen exporter."""
-    if not isinstance(text, str) or len(text.encode()) > 4_000_000 or re.search(r'<!|<\?', text):
+    """校验惰性 SVG text；width/height 为页尺寸，返回原文，非法或超限抛 ValueError。"""
+    if not isinstance(text, str) or len(text.encode()) > 12_000_000 or re.search(r'<!|<\?', text):
         raise ValueError('invalid_svg')
     try:
         root = ET.fromstring(text)
@@ -64,6 +67,70 @@ def validate_svg(text, width, height):
     return text
 
 
+_STORAGE_MAGIC = b'LPADGZ1\0'
+_MAX_ENVELOPE = 16_000_000
+
+
+def decompress_annotation(data: bytes, limit: int = _MAX_ENVELOPE) -> bytes:
+    """在固定内存上限内解开一个完整 gzip 成员。
+
+    Args:
+        data: 请求或 SQLite 压缩值中的 gzip 字节，不修改输入。
+        limit: 解压后允许的最大字节数，沿用对应端点的既有正文上限。
+    Returns:
+        完整解压后的新字节对象；不包含尾随成员或额外数据。
+    Raises:
+        ValueError: 超出上限、成员不完整或包含尾随数据。
+        zlib.error: gzip 数据损坏。
+    """
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    # max_length 防止先无限展开后才检查大小；未消耗输入表示已经触及上限。
+    expanded = decoder.decompress(data, limit + 1)
+    if len(expanded) > limit or decoder.unconsumed_tail:
+        raise ValueError('payload_too_large')
+    if not decoder.eof or decoder.unused_data:
+        raise ValueError('invalid_gzip')
+    return expanded
+
+
+class _EnvelopeStorage:
+    """仅负责 SQLite envelope 的无损编解码；不改变回执、版本或批注校验。"""
+
+    @staticmethod
+    def encode(value: dict[str, Any]) -> str | bytes:
+        """把已验证的协议 envelope 编码为旧 JSON 文本或带标记的 gzip BLOB。
+
+        Args:
+            value: 由现有 store 组装的 JSON 边界对象，字段和内容保持原样。
+        Returns:
+            小记录保留 JSON 文本；大记录仅在 gzip 更小时返回压缩字节。
+        """
+        raw = json.dumps(value, allow_nan=False).encode()
+        if len(raw) >= 4096:
+            compressed = _STORAGE_MAGIC + gzip.compress(raw, compresslevel=6, mtime=0)
+            if len(compressed) < len(raw):
+                return compressed
+        return raw.decode()
+
+    @staticmethod
+    def decode(value: str | bytes) -> dict[str, Any]:
+        """读取历史 JSON 或新压缩值，还原现有 store 的 envelope 边界对象。
+
+        Args:
+            value: SQLite 原样读取的 TEXT 或带本模块标记的 BLOB。
+        Returns:
+            与存储前字段、笔迹和 SVG 完全相同的 JSON 对象。
+        Raises:
+            ValueError: 压缩值损坏、超限或 JSON 不是对象。
+        """
+        if isinstance(value, bytes) and value.startswith(_STORAGE_MAGIC):
+            value = decompress_annotation(value[len(_STORAGE_MAGIC):])
+        result = json.loads(value)
+        if not isinstance(result, dict):
+            raise ValueError('invalid_envelope')
+        return result
+
+
 class AnnotationStore:
     def __init__(self, path):
         self.path = Path(path)
@@ -94,7 +161,7 @@ class AnnotationStore:
                 query += ' AND revision=?'
                 args.append(revision)
             row = connection.execute(query + ' ORDER BY revision DESC LIMIT 1', args).fetchone()
-            return json.loads(row[0]) if row else None
+            return _EnvelopeStorage.decode(row[0]) if row else None
 
     def pages(self, owner, book, version):
         with self.connection() as connection:
@@ -129,7 +196,7 @@ class AnnotationStore:
             if previous:
                 if previous['payload_hash'] != digest or previous['version'] != version or previous['page'] != page:
                     raise ValueError('mutation_reused')
-                return json.loads(previous['envelope'])
+                return _EnvelopeStorage.decode(previous['envelope'])
             row = connection.execute('SELECT MAX(revision) FROM revisions WHERE owner=? AND book=? AND version=? AND page=?', (owner, book, version, page)).fetchone()
             current = row[0] or 0
             if base != current:
@@ -137,7 +204,7 @@ class AnnotationStore:
             envelope = dict(schema_version=1, revision=current + 1, mutation_id=mutation,
                             file_version=version, page=page, geometry=geometry, drawing=drawing, svg=svg)
             connection.execute('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)',
-                               (owner, book, version, page, current + 1, mutation, digest, json.dumps(envelope, allow_nan=False)))
+                               (owner, book, version, page, current + 1, mutation, digest, _EnvelopeStorage.encode(envelope)))
             return envelope
 
 
@@ -160,7 +227,7 @@ class WebAnnotationStore(AnnotationStore):
                 query += ' AND revision=?'
                 args.append(revision)
             row = connection.execute(query + ' ORDER BY revision DESC LIMIT 1', args).fetchone()
-            return json.loads(row[0]) if row else None
+            return _EnvelopeStorage.decode(row[0]) if row else None
 
     def pages(self, owner, book, version):
         with self.connection() as connection:
@@ -220,11 +287,11 @@ class WebAnnotationStore(AnnotationStore):
             if previous:
                 if previous['payload_hash'] != digest or previous['version'] != version or previous['page'] != page:
                     raise ValueError('mutation_reused')
-                return json.loads(previous['envelope'])
+                return _EnvelopeStorage.decode(previous['envelope'])
             row = connection.execute('SELECT MAX(revision) FROM web_revisions WHERE owner=? AND book=? AND version=? AND page=?', (str(owner), book, version, page)).fetchone()
             current = row[0] or 0
             if base != current:
                 raise RevisionConflict(current)
             envelope = dict(schema_version=1, revision=current+1, mutation_id=mutation, file_version=version, page=page, geometry=geometry, items=items, svg=svg)
-            connection.execute('INSERT INTO web_revisions VALUES(?,?,?,?,?,?,?,?)', (str(owner), book, version, page, current+1, mutation, digest, json.dumps(envelope, allow_nan=False)))
+            connection.execute('INSERT INTO web_revisions VALUES(?,?,?,?,?,?,?,?)', (str(owner), book, version, page, current+1, mutation, digest, _EnvelopeStorage.encode(envelope)))
             return envelope

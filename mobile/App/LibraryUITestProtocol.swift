@@ -65,6 +65,10 @@ final class LibraryUITestProtocol: URLProtocol {
                     let mutation=body["mutation_id"] as! String
                     Self.annotationMutations.append(mutation)
                     if let replay=Self.annotationReplays[mutation] { replayResult=replay }
+                    else if body["base_revision"] as? Int != (Self.annotationPages[key]?["revision"] as? Int ?? 0) {
+                        let failure:[String:Any]=["error":"revision_conflict","revision":Self.annotationPages[key]?["revision"] as? Int ?? 0]
+                        deliver(url:url,data:try! JSONSerialization.data(withJSONObject:failure),type:"application/json",status:409);return
+                    }
                     else { Self.annotationPages[key]=["schema_version":1,"revision":(Self.annotationPages[key]?["revision"] as? Int ?? 0)+1,"file_version":version,"page":page,"geometry":geometry,"drawing":body["drawing"]!,"svg":body["svg"]!];Self.annotationReplays[mutation]=Self.annotationPages[key] }
                 }
                 result=replayResult ?? Self.annotationPages[key] ?? ["schema_version":1,"revision":0,"file_version":version,"page":page,"geometry":geometry,"drawing":"","svg":""]

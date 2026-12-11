@@ -98,3 +98,62 @@ enum OfflineIndexDeviceCheck {
     }
 }
 #endif
+
+#if DEBUG
+/// 使用独立虚构书库验证滚动预取、并发去重和刷新保留范围，不写入真实书目。
+@MainActor
+enum PaginationDeviceCheck {
+    /// 生成 95 条本机索引并依次触发接近底部事件；结果仅写入 Debug 缓存报告。
+    static func run() async {
+        var checks:[String:Bool]=[:]
+        let login=LoginModel()
+        defer{LibraryUITestProtocol.indexNetwork(offline:false);login.disconnect()}
+        do {
+            login.address="https://library.example";login.username="pagination-"+UUID().uuidString;login.password="fixture-password"
+            await login.signIn()
+            guard let account=login.account,let client=login.client else{throw LibraryReadError.invalidResponse}
+            let original=try await client.librarySnapshot()
+            var value=try JSONSerialization.jsonObject(with:JSONEncoder().encode(original)) as! [String:Any]
+            let template=(value["books"] as! [[String:Any]])[0]
+            value["books"]=(1...95).map { number -> [String:Any] in
+                var row=template,book=row["book"] as! [String:Any]
+                book["id"]=number;book["uuid"]=UUID().uuidString;book["title"]="Pagination Book \(number)"
+                row["book"]=book;row["category"]="books";row["has_cover"]=false
+                return row
+            }
+            value["shelves"]=[]
+            var categories=value["categories"] as! [String:Any]
+            categories["categories"]=(categories["categories"] as! [[String:Any]]).map { entry in
+                var item=entry;item["count"]=(item["id"] as? String)=="books" ? 95:0;return item
+            }
+            value["categories"]=categories
+            let snapshot=try JSONDecoder().decode(LibrarySnapshot.self,from:JSONSerialization.data(withJSONObject:value))
+            let store=try LocalLibraryStore(file:LocalLibraryStore.location(server:account.server,username:account.username))
+            try await store.apply(snapshot)
+            LibraryUITestProtocol.indexNetwork(offline:true)
+            let model=LibraryModel(client:client,account:account,offline:OfflineLibraryModel(),onExpired:{},index:store)
+            await model.load()
+            checks["initialPage"]=model.books.count==30
+            await model.loadMoreIfNeeded(visibleBook:model.books[0])
+            checks["doesNotFetchAtTop"]=model.books.count==30
+            await model.loadMoreIfNeeded(visibleBook:model.books[20])
+            checks["prefetchesBeforeBottom"]=model.books.count==60
+            let visible=model.books[50]
+            async let first:Void=model.loadMoreIfNeeded(visibleBook:visible)
+            async let second:Void=model.loadMoreIfNeeded(visibleBook:visible)
+            _=await(first,second)
+            checks["concurrentAppearancesDoNotDuplicate"]=model.books.count==90 && Set(model.books.map(\.id)).count==90
+            await model.load()
+            checks["refreshRetainsLoadedRange"]=model.books.count==90
+            await model.loadMoreIfNeeded(visibleBook:model.books[89])
+            checks["lastPageStops"]=model.books.count==95 && !model.canLoadMore && Set(model.books.map(\.id)).count==95
+            let previous=model.books[94]
+            model.selectCategory(.scores);await model.load()
+            await model.loadMoreIfNeeded(visibleBook:previous)
+            checks["previousCategoryCannotAppend"]=model.books.isEmpty && model.selectedCategory == .scores
+        } catch {checks["unexpectedFailure"]=false}
+        let output=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("pagination-check.json")
+        try? JSONSerialization.data(withJSONObject:["checks":checks,"passed":!checks.isEmpty && checks.values.allSatisfy{$0}],options:.sortedKeys).write(to:output,options:.atomic)
+    }
+}
+#endif
